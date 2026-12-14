@@ -16,11 +16,20 @@ import (
 	"pdo/internal/web"
 )
 
-// liveEnv is newEnv plus the live layers (cursor coalescing) running. The
-// simulated teammate is off so frames are deterministic.
-func newLiveEnv(t *testing.T) (*env, *web.Server) {
+// newLiveEnv is newEnv plus the live layers (cursor coalescing) running, with
+// the simulated teammate off.
+//
+// Determinism: presence publishes are made synchronous (Debounce 0), so each
+// stream join puts exactly one presence event on the bus inside Join. The
+// returned probe is a bus subscriber opened before any stream. Every full page
+// re-render is caused by a bus event, so a test counts the join events on the
+// probe (awaitJoins) and then asserts that the probe stays empty: that proves
+// an endpoint caused no re-render without depending on wall-clock windows.
+func newLiveEnv(t *testing.T) (*env, *web.Server, <-chan realtime.ProjectEvent) {
 	bus := realtime.NewBus()
 	hub := realtime.NewHub(bus)
+	hub.Debounce = 0
+	probe, unsub := bus.Subscribe()
 	a := app.New(store.NewMemory(seed.Build()), bus)
 	srv := web.New(a, bus, hub, web.Options{Heartbeat: time.Second})
 	srv.Sim().SetEnabled(false)
@@ -33,8 +42,9 @@ func newLiveEnv(t *testing.T) (*env, *web.Server) {
 		ts.Close()
 		cancel()
 		<-done
+		unsub()
 	})
-	return &env{t: t, ts: ts, app: a, hub: hub}, srv
+	return &env{t: t, ts: ts, app: a, hub: hub}, srv, probe
 }
 
 // sseEvents opens a stream and returns its events (one string per event).
@@ -70,7 +80,7 @@ func (e *env) sseEvents(c *http.Client, view, tab string) <-chan string {
 	return out
 }
 
-// collect drains events for d.
+// collect drains events for d. Only used for negative checks ("never sees").
 func collect(ch <-chan string, d time.Duration) []string {
 	var got []string
 	deadline := time.After(d)
@@ -87,19 +97,59 @@ func collect(ch <-chan string, d time.Duration) []string {
 	}
 }
 
-func waitPresence(t *testing.T, e *env, n int) {
+// awaitEvent reads events until match returns true; it fails after 5s.
+func awaitEvent(t *testing.T, ch <-chan string, what string, match func(string) bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for e.hub.Count() < n {
-		if time.Now().After(deadline) {
-			t.Fatalf("presence count %d, want %d", e.hub.Count(), n)
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatalf("stream closed waiting for %s", what)
+			}
+			if match(ev) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timeout waiting for %s", what)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 
+// awaitJoins consumes the n presence events published by n stream joins.
+// After it returns, nothing the joins caused is still to be published.
+func awaitJoins(t *testing.T, e *env, probe <-chan realtime.ProjectEvent, n int) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for got := 0; got < n; {
+		select {
+		case ev := <-probe:
+			if ev.Kind != realtime.KindPresence {
+				t.Fatalf("unexpected bus event %+v", ev)
+			}
+			got++
+		case <-deadline:
+			t.Fatalf("saw %d join events, want %d (hub count %d)", got, n, e.hub.Count())
+		}
+	}
+}
+
+// assertQuietBus fails if anything was published since the probe was last read.
+func assertQuietBus(t *testing.T, probe <-chan realtime.ProjectEvent, what string) {
+	t.Helper()
+	select {
+	case ev := <-probe:
+		t.Fatalf("%s published a bus event (re-renders every open page): %+v", what, ev)
+	default:
+	}
+}
+
+func isFullRender(ev string) bool {
+	return strings.Contains(ev, `id="view-content"`) || strings.Contains(ev, `id="topbar"`)
+}
+
 func TestCursorEndpoint(t *testing.T) {
-	e, srv := newLiveEnv(t)
+	e, srv, probe := newLiveEnv(t)
 	ana, mario, client := e.client(seed.Ana), e.client(seed.Mario), e.client(seed.Client)
 
 	// no live stream for the tab yet: refused
@@ -109,38 +159,40 @@ func TestCursorEndpoint(t *testing.T) {
 	marioEv := e.sseEvents(mario, "intents", "m1")
 	clientEv := e.sseEvents(client, "plan", "c1")
 	anaEv := e.sseEvents(ana, "intents", "a1")
-	waitPresence(t, e, 3)
-	collect(marioEv, 300*time.Millisecond) // initial renders + presence re-renders
-	collect(clientEv, 100*time.Millisecond)
-	collect(anaEv, 100*time.Millisecond)
+	awaitJoins(t, e, probe, 3)
 
-	// clamped, anchor-relative, selection anchor carried
+	// clamped, anchor-relative, selection anchor carried; publishes nothing
 	if code, body := e.post(ana, "/p/acme/cursor?tab=a1", `{"a":"int-social.post.create","x":1.7,"y":-3,"s":"node-n_create"}`); code != http.StatusNoContent {
 		t.Fatalf("cursor: %d %s", code, body)
 	}
+	assertQuietBus(t, probe, "a cursor POST")
 	c, ok := srv.Cursors().Get(seed.Ana, "a1")
 	if !ok || c.X != 1 || c.Y != 0 || c.View != "intents" || c.Sel != "node-n_create" {
 		t.Fatalf("stored cursor %+v", c)
 	}
 
-	// Mario (same view) gets a cursor-layer patch, and only that.
-	var seen bool
-	for _, ev := range collect(marioEv, 300*time.Millisecond) {
-		if strings.Contains(ev, `id="view-content"`) || strings.Contains(ev, `id="topbar"`) {
-			t.Fatalf("cursor traffic caused a full re-render:\n%.300s", ev)
+	// Mario (same view) gets Ana's cursor in a cursor-layer-only patch. Full
+	// renders read on the way are the join re-renders still being written
+	// (their bus events were consumed by awaitJoins), not cursor effects.
+	late := 0
+	awaitEvent(t, marioEv, "Ana's cursor on Mario's stream", func(ev string) bool {
+		if !strings.Contains(ev, `id="cursor-layer"`) || !strings.Contains(ev, `data-u="usr_ana"`) {
+			if isFullRender(ev) {
+				late++
+			}
+			return false
 		}
-		if strings.Contains(ev, `id="cursor-layer"`) && strings.Contains(ev, `data-u="usr_ana"`) {
-			seen = true
-			for _, want := range []string{`data-a="int-social.post.create"`, `data-x="1.0000"`, `data-y="0.0000"`, `data-s="node-n_create"`, ">Ana<"} {
-				if !strings.Contains(ev, want) {
-					t.Fatalf("cursor patch lacks %s:\n%s", want, ev)
-				}
+		if isFullRender(ev) {
+			t.Fatalf("cursor patch carries page fragments:\n%.300s", ev)
+		}
+		for _, want := range []string{`data-a="int-social.post.create"`, `data-x="1.0000"`, `data-y="0.0000"`, `data-s="node-n_create"`, ">Ana<"} {
+			if !strings.Contains(ev, want) {
+				t.Fatalf("cursor patch lacks %s:\n%s", want, ev)
 			}
 		}
-	}
-	if !seen {
-		t.Fatal("Mario did not get Ana's cursor")
-	}
+		return true
+	})
+	t.Logf("full renders read before the cursor patch (initial + join re-renders): %d", late)
 	// Client is on another view: never sees Ana's cursor.
 	for _, ev := range collect(clientEv, 100*time.Millisecond) {
 		if strings.Contains(ev, `data-u="usr_ana"`) {
@@ -170,16 +222,16 @@ func TestCursorEndpoint(t *testing.T) {
 	if limited == 0 {
 		t.Fatal("no 429 after 30 cursor updates in a burst")
 	}
+	assertQuietBus(t, probe, "cursor traffic")
 }
 
 func TestChatEndpoint(t *testing.T) {
-	e, srv := newLiveEnv(t)
+	e, srv, probe := newLiveEnv(t)
 	srv.Cursors().ChatTTL = 150 * time.Millisecond
 	ana, mario := e.client(seed.Ana), e.client(seed.Mario)
 	marioEv := e.sseEvents(mario, "intents", "m1")
 	_ = e.sseEvents(ana, "intents", "a1")
-	waitPresence(t, e, 2)
-	collect(marioEv, 300*time.Millisecond)
+	awaitJoins(t, e, probe, 2)
 	head := e.app.Head().Number
 
 	if code, _ := e.post(ana, "/p/acme/chat?tab=a1", `{"a":"view","x":0.5,"y":0.5,"t":"`+strings.Repeat("x", 141)+`"}`); code != http.StatusBadRequest {
@@ -195,27 +247,26 @@ func TestChatEndpoint(t *testing.T) {
 	if code, _ := e.post(ana, "/p/acme/chat?tab=a1", `{"a":"view","x":0.5,"y":0.5,"t":"again"}`); code != http.StatusTooManyRequests {
 		t.Fatalf("second chat within 1s: %d", code)
 	}
+	assertQuietBus(t, probe, "chat")
 
-	var shown, gone bool
-	for _, ev := range collect(marioEv, 600*time.Millisecond) {
-		if !strings.Contains(ev, `id="cursor-layer"`) {
-			continue
-		}
+	// the bubble shows (escaped), then a later cursor layer comes without it
+	const escaped = "&lt;img src=x onerror=alert(1)&gt; checking the error path"
+	checkLayer := func(ev string) bool {
 		if strings.Contains(ev, "<img src=x") {
 			t.Fatalf("chat not escaped:\n%s", ev)
 		}
-		if strings.Contains(ev, "&lt;img src=x onerror=alert(1)&gt; checking the error path") {
-			shown = true
-		} else if shown {
-			gone = true // a later layer without the bubble: it expired
-		}
+		return strings.Contains(ev, `id="cursor-layer"`)
 	}
-	if !shown || !gone {
-		t.Fatalf("chat shown=%v expired=%v", shown, gone)
-	}
+	awaitEvent(t, marioEv, "chat bubble", func(ev string) bool {
+		return checkLayer(ev) && strings.Contains(ev, escaped)
+	})
+	awaitEvent(t, marioEv, "chat bubble to expire", func(ev string) bool {
+		return checkLayer(ev) && !strings.Contains(ev, escaped)
+	})
 	if e.app.Head().Number != head {
 		t.Fatal("chat must never write a version")
 	}
+	assertQuietBus(t, probe, "chat expiry")
 }
 
 func TestActFlagGoesThroughPolicyOverHTTP(t *testing.T) {

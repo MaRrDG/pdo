@@ -1,0 +1,112 @@
+{{/* ------------------------------------------------------------ wireframe
+  One device frame per screen. Each frame holds a morph-ignored prototype
+  host (proto.js plays it client-side; it never writes). The hidden .pp-src
+  carries every screen page once so a frame can navigate to other screens;
+  the JSON script is the behaviour model (routes, errors, transitions). */}}
+{{define "wireframe"}}{{with .WF}}{{range .Wireframes}}{{$wf := .}}
+<div class="wf" data-wf="{{.ID}}">
+  <div class="wf-head">
+    <button type="button" class="wf-title {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}}>{{template "i" "smartphone"}}<b>{{.Name}}</b><code>{{.Key}}</code></button>
+    {{template "pill" .Status}}{{if .Locked}}<span class="meta">{{template "i" "lock"}}Locked</span>{{end}}
+    {{if .StaleCount}}<span class="pill st-stale">{{template "i" "triangle-alert"}}{{.StaleCount}} stale {{plural .StaleCount "screen" "screens"}}</span>{{end}}
+    <span class="pill {{.BadgeClass}}">{{.Badge}}</span>
+    <span class="spacer"></span>
+    {{if .CanRegenerate}}<button class="btn btn-sm btn-ai" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.RegenURL}}', {payload: {prompt: 'Regenerate stale screens'}})">{{template "i" "refresh-cw"}}Regenerate stale screens</button>{{end}}
+    {{if .CanValidate}}{{if .StaleCount}}<span class="muted small">Regenerate stale screens before validating</span>{{else}}<button class="btn btn-sm" type="button" data-on:click="@post('{{vurl "wireframe" .ID}}')">{{template "i" "shield-check"}}Validate and lock</button>{{end}}{{end}}
+  </div>
+  <div class="ichip-rail" aria-label="Intents used by this wireframe">{{range .Intents}}<span class="ichip" data-ikey="{{.Key}}" title="{{.Name}}"><i class="sdot {{statusClass .Status}}"></i>{{.Key}}{{if .Locked}}{{template "i" "lock"}}{{end}}</span>{{end}}</div>
+
+  {{range $ji, $j := .Journeys}}<section class="journey" aria-label="Journey {{.Name}} mapped to flow {{.Flow}}" data-wf="{{$wf.ID}}" data-journey="{{$ji}}">
+    <header class="jr-head">{{template "i" "workflow"}}<b>{{.Name}}</b><span class="muted">journey on flow</span><code>{{.Flow}}</code></header>
+    <ol class="jr-steps">{{range .Steps}}
+      <li class="jr-step" data-step="{{.N}}" data-screen="{{.Screen}}">
+        {{if .LinkKind}}<span class="jr-link jr-{{.LinkKind}}" title="{{if eq .LinkKind "ok"}}{{.LinkLabel}} succeeds ({{.LinkKey}}){{else if eq .LinkKind "nav"}}{{.LinkLabel}} navigates here{{else}}Another actor picks it up{{end}}"><span>{{if eq .LinkKind "handoff"}}{{.LinkLabel}}{{else}}{{.LinkLabel}}{{end}}</span></span>{{end}}
+        <div class="jr-col">
+          <button type="button" class="jr-card" data-jump="{{.Screen}}" aria-label="Step {{.N}}: {{.Name}}, show its frame"><span class="jr-n">{{.N}}</span><b>{{.Name}}</b><span class="jr-roles">{{join .Roles ", "}}</span></button>
+          <div class="jr-nodes">{{range .Nodes}}<span class="bn bn-{{.Class}}" data-node="{{.ID}}" title="{{.Type}}">{{.Label}}</span>{{else}}<span class="bn bn-none">No flow node</span>{{end}}</div>
+        </div>
+      </li>{{end}}
+    </ol>
+  </section>{{end}}
+
+  <section class="frames" aria-label="Screens">
+    {{range .Screens}}{{template "wf-frame" .}}{{end}}
+  </section>
+  <div class="pp-src" id="pp-src-{{.ID}}" hidden data-ver="{{.ProtoVer}}">{{range .Screens}}{{template "wf-page" .}}{{end}}</div>
+  <script type="application/json" class="proto-data" id="proto-data-{{.ID}}" data-wf="{{.ID}}" data-ver="{{.ProtoVer}}">{{.ProtoJSON}}</script>
+
+  <div class="wf-foot">
+    {{if .Errors}}<ul class="errors">{{range .Errors}}<li>{{.}}</li>{{end}}</ul>{{else}}<div class="meta good">{{template "i" "circle-check"}}ValidateWireframe passes: actions map to intents, bound fields exist, roles match, every error is handled</div>{{end}}
+    {{if .Amb}}<div class="amb-inline">{{template "i" "circle-help"}}{{range .Amb}}<span>{{if .Target}}{{.Target}}: {{end}}{{.Text}}</span>{{end}}</div>{{end}}
+  </div>
+</div>
+{{end}}{{end}}{{end}}
+
+{{/* A screen's device frame: header, prototype host, footer. */}}
+{{define "wf-frame"}}{{$def := ""}}{{if .Roles}}{{$def = index .Roles 0}}{{end}}
+<article class="frame {{if eq .Status "stale"}}is-stale{{end}} {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}} tabindex="0" role="group" aria-label="Screen {{.Name}}">
+  <header class="frame-head">
+    <div class="fh-row"><b class="fh-name">{{.Name}}</b><span class="spacer"></span>{{if eq .Status "stale"}}<span class="pill st-stale">{{template "i" "triangle-alert"}}Stale</span>{{else}}{{template "pill" .Status}}{{end}}</div>
+    <div class="fh-row fh-roles">{{range .Roles}}<span class="tag tag-role">{{.}}</span>{{end}}{{if .Viewers}}<span class="spacer"></span>{{template "viewers" .Viewers}}{{end}}</div>
+  </header>
+  <div class="proto-host" id="ph-{{.WF}}-{{.ID}}" data-ignore-morph data-wf="{{.WF}}" data-home="{{.ID}}" data-role="{{$def}}">
+    <div class="proto-bar" role="toolbar" aria-label="Prototype controls for {{.Name}}">
+      <button class="icon-btn" type="button" data-p="back" aria-label="Back" title="Back" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+      <button class="icon-btn" type="button" data-p="reset" aria-label="Reset this prototype" title="Reset">{{template "i" "rotate-ccw"}}</button>
+      <span class="pb-where" data-p="where">{{.Name}}</span>
+      <span class="spacer"></span>
+      <label class="pb-sel" title="Act as this actor role">{{template "i" "users"}}<select data-p="role" aria-label="Act as role">{{range .AllRoles}}<option value="{{.}}"{{if eq . $def}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label class="pb-sel pb-err" title="Make the next action fail with this error code">{{template "i" "zap"}}<select data-p="err" aria-label="Error mode"><option value="">No error</option>{{range .ErrCodes}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+    </div>
+    <div class="device phone">
+      <div class="phone-speaker" aria-hidden="true"></div>
+      <div class="phone-screen" data-static>{{template "wf-page" .}}</div>
+    </div>
+    <div class="readout" data-p="readout" aria-live="polite">
+      <div class="ro-idle">{{template "i" "mouse-pointer-2"}}Tap a button in the phone to run its intent</div>
+    </div>
+  </div>
+  <footer class="frame-foot">
+    <div class="ff-states"><span class="muted">States</span>{{range .States}}<button type="button" class="vs-chip" data-vs="{{.}}" data-host="ph-{{$.WF}}-{{$.ID}}" aria-pressed="false">{{.}}</button>{{end}}</div>
+    {{if .FlowNodes}}<div class="ff-nodes"><span class="muted">Realises</span>{{range .FlowNodes}}<span class="bn bn-{{.Class}}" data-node="{{.ID}}">{{.Label}}</span>{{end}}</div>{{end}}
+    {{if eq .Status "stale"}}<div class="ff-stale">{{template "i" "triangle-alert"}}A bound intent changed after this screen was generated</div>{{end}}
+  </footer>
+</article>{{end}}
+
+{{/* One screen as the phone shows it. */}}
+{{define "wf-page"}}<div class="pp" data-screen="{{.ID}}" data-roles="{{join .Roles " "}}">
+  <div class="pp-bar"><span class="pp-title">{{.Name}}</span><span class="pp-as"></span></div>
+  <div class="pp-banner" role="alert" hidden></div>
+  <div class="pp-body">{{range .Comps}}{{template "wf-comp" .}}{{end}}</div>
+  <div class="pp-vs" hidden></div>
+  <div class="pp-toast" role="status" hidden></div>
+  <div class="pp-sheet" hidden></div>
+</div>{{end}}
+
+{{/* A functional component: grey boxes, labels and the spec annotations. */}}
+{{define "wf-comp"}}<div class="pc pc-{{.Kind}}" data-cid="{{.ID}}"{{if .Roles}} data-roles="{{join .Roles " "}}"{{end}}>
+{{- if eq .Kind "field"}}
+  <label class="pc-field"><span class="pc-label">{{.Label}}{{if .Field}}{{if .Field.Required}}<span class="pc-req" title="required">*</span>{{end}}{{end}}</span>
+  {{- if and .Field (eq .Field.Type "file")}}<span class="pc-file"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg>Add a photo</span>
+  {{- else if and .Field .Field.Ref}}<span class="pc-picker"><span>{{if .Hint}}{{.Hint}}{{else}}Pick a {{.Field.Ref}}{{end}}</span>{{template "i" "chevron-down"}}</span>
+  {{- else if and .Field (gt .Field.MaxLength 140)}}<textarea class="pc-input" rows="3" data-in="{{.ID}}" placeholder="Write something" aria-label="{{.Label}}"></textarea>
+  {{- else}}<input class="pc-input" type="text" data-in="{{.ID}}" placeholder="{{.Hint}}" aria-label="{{.Label}}">{{end}}
+  </label>
+  {{if .Field}}<div class="pc-meta">{{if and .Hint (gt .Field.MaxLength 0)}}<span class="pc-hint">{{.Hint}}</span>{{end}}{{if .Field.MaxLength}}<span class="pc-count" data-count="{{.ID}}" data-max="{{.Field.MaxLength}}">0/{{.Field.MaxLength}}</span>{{end}}</div>{{end}}
+  <div class="pc-err" role="alert" hidden></div>
+  <div class="anno"><code class="bind">{{.Binding}}</code>{{if .Field}}{{range .Field.Tags}}<span class="ctag">{{.}}</span>{{end}}{{end}}</div>
+{{- else if eq .Kind "list"}}
+  <span class="pc-label">{{.Label}}</span>
+  <div class="pc-rows" aria-hidden="true"><i><b></b><s></s><s></s></i><i><b></b><s></s><s></s></i><i><b></b><s></s><s></s></i></div>
+  <div class="anno"><code class="bind">{{.Binding}}</code>{{if .Hint}}<span class="ctag">{{.Hint}}</span>{{end}}</div>
+{{- else if eq .Kind "action"}}
+  <button type="button" class="pc-btn" data-act="{{.ID}}">{{.Label}}{{if and .Menu (not .Modal)}}{{template "i" "chevron-down"}}{{end}}</button>
+  <div class="pc-err" role="alert" hidden></div>
+  <div class="anno"><code class="ikey">{{.IntentKey}}</code>{{if .OnSuccess}}<span class="route ok" title="on success">{{template "i" "check"}}{{.OnSuccessName}}</span>{{end}}{{if .Modal}}<span class="route">{{.Hint}}</span>{{end}}{{range .OnError}}<span class="route err" title="{{.Code}}: {{.Kind}}{{if .ScreenName}} {{.ScreenName}}{{end}}{{if .Text}} {{.Text}}{{end}}">{{.Code}}</span>{{end}}{{if .Roles}}<span class="route role">{{join .Roles ", "}} only</span>{{end}}</div>
+{{- else if eq .Kind "nav"}}
+  <button type="button" class="pc-btn ghost" data-nav="{{.Target}}">{{.Label}}</button>
+  <div class="anno"><span class="route">{{template "i" "arrow-right"}}{{.TargetName}}</span>{{if .Roles}}<span class="route role">{{join .Roles ", "}} only</span>{{end}}</div>
+{{- else}}
+  <div class="pc-box">{{.Label}}</div>{{if .Binding}}<div class="anno"><code class="bind">{{.Binding}}</code></div>{{end}}
+{{- end}}
+</div>{{end}}

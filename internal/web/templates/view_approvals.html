@@ -1,0 +1,47 @@
+{{/* ------------------------------------------------------------ approvals */}}
+{{define "approvals"}}{{$pg := .}}{{with .Approvals}}
+<div class="approvals">
+  <nav class="cr-list" aria-label="Change requests">
+    {{range .List}}<a class="cr-row {{if .Active}}active{{end}}" href="{{.Href}}" data-anchor="{{aCR .ID}}">
+      <span class="cr-top"><b>{{.ID}}</b><span class="pill cr-{{.Status}}">{{statusLabel .Status}}</span><span class="muted">base v{{.Base}}</span></span>
+      <span class="cr-reason">{{short .Reason 80}}</span>
+      <span class="cr-by">{{.Requester}}{{if .Via}}<span class="by">{{template "i" "bot"}}{{.Via}}</span>{{end}}</span>
+      {{if .Viewers}}<span class="viewers">{{template "viewers" .Viewers}} {{.ID}}</span>{{end}}</a>{{else}}<p class="empty">No change requests yet. Ask the Intents agent to change a locked intent and send it for approval.</p>{{end}}
+  </nav>
+  {{with .Selected}}<article class="cr-detail" data-anchor="{{aCR .ID}}-detail">
+    <header class="cr-head">
+      <div><h1>{{.ID}}</h1><p>{{.Reason}}</p></div>
+      <span class="pill cr-{{.Status}}">{{statusLabel .Status}}</span>
+    </header>
+    <dl class="facts">
+      <div><dt>Requested by</dt><dd>{{.Requester}} ({{.RequesterRole}}){{if .Via}} through agent <code>{{.Via}}</code>{{end}}</dd></div>
+      <div><dt>Base</dt><dd>v{{.Base}}{{if .Result}}, applied as <b>v{{.Result}}</b>{{end}}</dd></div>
+      <div><dt>Blocked by</dt><dd>{{range .BlockedBy}}<div class="blocked">{{template "i" "lock"}}{{.}}</div>{{end}}</dd></div>
+      <div><dt>Needs</dt><dd><code>{{.RequiredPermission}}</code></dd></div>
+    </dl>
+    <h2>Diff</h2>
+    {{template "diff" .Diff}}
+    <h2>Impact <span class="pill sev-{{.Severity}}">severity {{.Severity}}</span></h2>
+    <p class="muted small">Computed in Go on a copy of HEAD, not by the agent.</p>
+    <ul class="impact">{{range .ImpactFlows}}<li>{{template "i" "workflow"}}{{.}}</li>{{end}}{{range .ImpactScreens}}<li class="{{if contains . "stale"}}stale{{end}}">{{template "i" "smartphone"}}{{.}}</li>{{end}}{{range .ImpactPhases}}<li>{{template "i" "kanban"}}{{.}}</li>{{end}}{{range .ImpactErrors}}<li class="err">{{template "i" "circle-x"}}{{.}}</li>{{end}}</ul>
+    <h2>Trace</h2>
+    <ul class="trace-list">{{range .Trace}}<li><span class="tag">{{.Key}}</span>{{.Text}}</li>{{end}}</ul>
+    {{with .Notes}}<div class="gov-notes"><h3>{{template "i" "bot"}}Governance agent explains, never decides</h3>
+      <p>{{.Summary}}</p>{{range .RiskNotes}}<p class="risk">{{template "i" "triangle-alert"}}{{.}}</p>{{end}}
+      {{if .SuggestedReviewers}}<p class="muted small">Suggested reviewers: {{join .SuggestedReviewers ", "}}</p>{{end}}</div>{{end}}
+    {{if .Decisions}}<h2>Decisions</h2><ul class="plain">{{range .Decisions}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    {{if eq .Status "proposed"}}<div class="decide">
+      {{if .CanDecide}}
+        <div data-ignore-morph><textarea data-bind:comment rows="2" placeholder="Comment (required to reject)" aria-label="Comment"></textarea></div>
+        <div class="decide-row">
+          <button class="btn btn-ok" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.ApproveURL}}')">{{template "i" "check"}}Approve</button>
+          <button class="btn btn-danger" type="button" data-attr:disabled="$busy" data-on:click="@post('{{.RejectURL}}')">{{template "i" "x"}}Reject</button>
+          {{if .CanWithdraw}}<button class="btn btn-ghost" type="button" data-on:click="@post('{{.WithdrawURL}}')">Withdraw</button>{{end}}
+        </div>
+      {{else}}<p class="deny-box">{{template "i" "lock"}}You cannot decide this change request: <code>{{.WhyNot}}</code></p>
+        {{if .CanWithdraw}}<div class="decide-row"><button class="btn btn-ghost" type="button" data-on:click="@post('{{.WithdrawURL}}')">Withdraw</button></div>{{end}}{{end}}
+    </div>{{end}}
+  </article>{{end}}
+</div>
+{{end}}{{end}}
+

@@ -1,0 +1,29 @@
+{{/* ------------------------------------------------------------ export */}}
+{{define "export"}}{{with .Export}}
+{{if not .CanRead}}<div class="panel narrow"><p class="deny-box">{{template "i" "lock"}}{{.WhyNot}}</p></div>{{else}}
+<div class="export">
+  <header class="export-head">
+    <div><h1>Package for HEAD v{{.Head}}</h1><p class="muted">pdo.package/v0.1, scope {{join .Scope ", "}}{{if .Excluded}}. Not exported yet (plan not validated): {{join .Excluded ", "}}{{end}}</p><p class="muted small">{{.Counts}}</p></div>
+    <div class="export-actions">
+      {{if .CanExport}}<button class="btn {{if .Passed}}btn-primary{{end}}" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('/p/{{$.Project.Slug}}/export/run')">{{template "i" "package"}}Run export</button>{{else}}<span class="muted">{{.WhyNot}}</span>{{end}}
+      {{if .Last}}<a class="btn" href="/p/{{$.Project.Slug}}/export/package.json" download>{{template "i" "download"}}Download package JSON</a>{{end}}
+      <button class="btn" type="button" disabled title="The ymirr ingestion contract is not defined yet (assumption A1)">{{template "i" "send"}}Send to ymirr</button>
+    </div>
+  </header>
+  {{if not .Passed}}<p class="deny-box">{{template "i" "circle-x"}}Blocking checks fail ({{join .Failing ", "}}). Export is refused until they pass.</p>{{end}}
+  <ul class="checks">{{range .Checks}}<li class="chk chk-{{.Status}}" data-anchor="{{aCheck .Code}}">
+    <span class="chk-ic">{{if eq .Status "pass"}}{{template "i" "circle-check"}}{{else if eq .Status "fail"}}{{template "i" "circle-x"}}{{else if eq .Status "warn"}}{{template "i" "triangle-alert"}}{{else}}{{template "i" "info"}}{{end}}</span>
+    <code>{{.Code}}</code><span class="chk-title">{{.Title}}</span><span class="muted">{{.Severity}}</span>
+    {{if .Details}}<div class="chk-details">{{range .Details}}<div>{{.}}</div>{{end}}</div>{{end}}
+  </li>{{end}}</ul>
+  <p class="muted small">The ymirr adapter is a stub until its contract is defined; output is flagged <code>unverified_target_contract</code>.</p>
+  {{with .Last}}<section class="panel">
+    <header class="panel-head"><h2>Last export</h2><span class="muted">v{{.Package.Version.Number}} by {{$.Export.LastBy}} at {{.At.Format "15:04:05"}}</span></header>
+    <p class="small">Hash <code>{{.Artifact.Hash}}</code>, adapter <code>{{.Artifact.Adapter}}</code>, {{len .Artifact.Bytes}} bytes</p>
+    {{with .Review}}<div class="two"><div><h3>{{template "i" "bot"}}Export agent findings</h3><ul class="plain">{{range .SemanticFindings}}<li>{{.}}</li>{{end}}</ul></div>
+    <div><h3>Release notes</h3><ul class="plain">{{range .ReleaseNotes}}<li>{{.}}</li>{{end}}</ul></div></div>{{end}}
+  </section>{{end}}
+</div>
+{{end}}
+{{end}}{{end}}
+

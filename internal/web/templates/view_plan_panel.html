@@ -1,0 +1,83 @@
+{{/* ------------------------------------------------------------ plan branch panel
+  The expanded branch, opened from a plan card (?branch=<key>). It lives in
+  #bx-host outside #main, so the stream's morph never closes it;
+  branch-panel.js reloads it through data-src (a Datastar @get). Actions
+  reuse the floating toolbar: same target, same endpoints, and only what the
+  server says this principal may do is rendered. */}}
+{{define "plan-panel"}}<div id="bx-host" class="bx-host" data-src="{{.Plan.PanelSrc}}" data-on:bx-load="@get(evt.detail, {filterSignals: {include: /^$/}})">
+{{with .Plan.Panel}}<div class="bx-scrim" data-bx-close aria-hidden="true"></div>
+<aside class="bx" id="bx" data-key="{{.Key}}" role="dialog" aria-labelledby="bx-title" tabindex="-1">
+  <header class="bx-head">
+    <div class="bx-title">
+      <nav class="bx-crumb" aria-label="Branch path">{{range .Crumb}}<a href="{{.Href}}" data-bx-open="{{.Key}}">{{.Name}}</a><span class="crumb-slash" aria-hidden="true">/</span>{{else}}<span>Top level</span>{{end}}</nav>
+      <h2 id="bx-title">{{.Name}}</h2>
+      <code class="bx-key">{{.Key}}</code>
+    </div>
+    <button class="icon-btn" type="button" data-bx-close aria-label="Close branch details" title="Close (Esc)">{{template "i" "x"}}</button>
+  </header>
+
+  <div class="bx-meta">
+    {{template "pill" .Status}}
+    {{range .Phases}}<span class="st-tag bx-phase">{{.Name}} <i class="sdot {{statusClass .Status}}" aria-hidden="true"></i>{{statusLabel .Status}}</span>{{else}}<span class="pill pill-muted">Not planned</span>{{end}}
+    {{if .Locked}}<span class="pill pill-muted" title="{{.LockReason}}">{{template "i" "lock"}}Locked: {{.LockReason}}</span>{{else}}<span class="meta">Not locked</span>{{end}}
+  </div>
+  {{if .Viewers}}<div class="viewers">{{template "viewers" .Viewers}}</div>{{end}}
+
+  <div class="bx-actions" {{.T.Attrs}} role="group" aria-label="Actions on {{.Name}}">
+    {{if .CanAI}}<button class="btn btn-sm btn-ai" type="button" data-bx-act="refine">{{template "i" "sparkles"}}Ask AI to refine</button>{{end}}
+    {{if .CanFlag}}<button class="btn btn-sm {{if .FlagApproval}}is-warn{{end}}" type="button" data-bx-act="flag" {{if .FlagWhy}}title="{{.FlagWhy}}"{{end}}>{{template "i" "flag"}}Flag ambiguity</button>{{end}}
+    {{if .CanAI}}<button class="btn btn-sm" type="button" data-bx-act="propose">{{template "i" "pencil"}}Propose change</button>{{end}}
+    {{if .CanTrace}}<button class="btn btn-sm" type="button" data-bx-act="trace">{{template "i" "quote"}}Trace to v0</button>{{end}}
+    {{if not (or .CanAI .CanFlag)}}<span class="meta">{{template "i" "eye"}}{{if .AIWhy}}{{.AIWhy}}{{else}}Read only{{end}}</span>{{end}}
+  </div>
+
+  {{if .Desc}}<p class="bx-desc">{{.Desc}}</p>{{end}}
+
+  {{if .Phases}}<section class="bx-sec" aria-labelledby="bx-ph-h">
+    <h3 id="bx-ph-h">{{if eq (len .Phases) 1}}Phase{{else}}Phases{{end}}</h3>
+    {{range .Phases}}<div class="bx-phase-card">
+      <p class="bx-ph-name"><b>{{.Name}}</b>{{template "pill" .Status}}</p>
+      {{if .Goal}}<p class="bx-goal">{{.Goal}}</p>{{end}}
+      {{if .ExitCriteria}}<p class="bx-label">Exit criteria <span class="count">{{len .ExitCriteria}}</span></p><ul class="bx-exit">{{range .ExitCriteria}}<li>{{template "i" "circle-check"}}<span>{{.}}</span></li>{{end}}</ul>{{end}}
+      {{if .Candidates}}<p class="bx-label">Candidate intents</p><div class="cands">{{range .Candidates}}<span>{{.}}</span>{{end}}</div>{{end}}
+    </div>{{end}}
+  </section>{{end}}
+
+  {{if .Kids}}<section class="bx-sec" aria-labelledby="bx-kids-h">
+    <h3 id="bx-kids-h">Sub-branches <span class="count">{{len .Kids}}</span></h3>
+    <ul class="uses">{{range .Kids}}<li><a href="{{.Href}}" data-bx-open="{{.Key}}">{{template "i" "git-branch"}}<span><b>{{.Name}}</b><small>{{.Key}}</small></span></a>{{template "pill" .Status}}</li>{{end}}</ul>
+  </section>{{end}}
+
+  <section class="bx-sec" aria-labelledby="bx-int-h">
+    <h3 id="bx-int-h">Intents <span class="count">{{len .Intents}}</span></h3>
+    {{if .Intents}}<ul class="bx-intents">{{range .Intents}}<li>
+      <a href="{{.Href}}" title="Open in Intents and BPMN">{{template "i" "workflow"}}<span><b>{{.Name}}</b><code>{{.Key}}</code></span></a>
+      <span class="bx-roles">{{range .Roles}}<span class="tag tag-role">{{template "i" "users"}}{{.}}</span>{{else}}<span class="muted">No actor role yet</span>{{end}}</span>
+      <span class="bx-st">{{if .Locked}}<span class="lock-ic" title="Locked" aria-label="Locked">{{template "i" "lock"}}</span>{{end}}{{template "pill" .Status}}</span>
+    </li>{{end}}</ul>{{else}}<p class="empty">No intents drafted for this branch yet.</p>{{end}}
+  </section>
+
+  <section class="bx-sec" aria-labelledby="bx-req-h">
+    <h3 id="bx-req-h">Requirements <span class="count">{{len .Reqs}}</span></h3>
+    {{if .Reqs}}<ul class="bx-reqs">{{range .Reqs}}<li>
+      <div class="bx-req-top"><button class="tag" type="button" data-trace-key="{{.Key}}" title="Trace {{.Key}} to v0">{{.Key}}</button><span class="kind kind-{{.Kind}}">{{.Kind}}</span>
+        {{if eq .Status "accepted"}}<span class="pill st-validated">{{template "i" "lock"}}Accepted</span>{{else}}{{template "pill" .Status}}{{end}}
+        {{if .BriefHref}}<a class="bx-brief" href="{{.BriefHref}}">{{template "i" "book-open"}}Show in brief</a>{{end}}</div>
+      <p class="bx-req-text">{{.Text}}</p>
+    </li>{{end}}</ul>{{else}}<p class="empty">No requirement traced.</p>{{end}}
+  </section>
+
+  <section class="bx-sec" aria-labelledby="bx-amb-h">
+    <h3 id="bx-amb-h">Open questions <span class="count">{{len .Amb}}</span></h3>
+    {{if .Amb}}<ul class="amb-list">{{range .Amb}}<li>{{if .Target}}<div class="amb-where"><span class="amb-target">{{.Target}}</span></div>{{end}}<p>{{.Text}}</p>{{if .Assumption}}<p class="muted">Assumption: {{.Assumption}}</p>{{end}}{{if .By}}<p class="muted">Flagged by {{.By}}</p>{{end}}</li>{{end}}</ul>{{else}}<p class="empty">No open questions.</p>{{end}}
+  </section>
+
+  <section class="bx-sec" aria-labelledby="bx-rel-h">
+    <h3 id="bx-rel-h">Flows and screens</h3>
+    {{if or .Flows .Screens}}<ul class="uses">
+      {{range .Flows}}<li><a href="{{.Href}}">{{template "i" "workflow"}}<span><b>{{.Name}}</b><small>{{.Key}}</small></span></a>{{template "pill" .Status}}</li>{{end}}
+      {{range .Screens}}<li><a href="{{.Href}}">{{template "i" "smartphone"}}<span><b>{{.Name}}</b><small>{{.Detail}}</small></span></a>{{template "pill" .Status}}</li>{{end}}
+    </ul>{{else}}<p class="empty">No flow or wireframe covers this branch yet.</p>{{end}}
+  </section>
+</aside>{{end}}
+</div>{{end}}

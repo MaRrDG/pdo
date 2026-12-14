@@ -1,0 +1,85 @@
+{{/* ------------------------------------------------------------ intents & bpmn
+  Full-bleed canvas: a slim head (branch picker, flow switcher), the intent
+  chip rail, the BPMN canvas filling the rest, and a slide-over inspector
+  drawer that opens when $sel names an intent of this branch. */}}
+{{define "intents"}}{{with .Intents}}
+<div class="intents">
+  <header class="ix-head">
+    <nav class="branch-pick" aria-label="Branch">{{range .Nav}}<a id="{{.Slot}}" class="bp depth-{{.Depth}} {{if .Active}}active{{end}}" href="{{.Href}}" {{if .Active}}aria-current="page"{{end}}>{{.Name}}{{if .Count}}<span class="bp-n">{{.Count}}</span>{{end}}{{range .Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}"></span>{{end}}</a>{{end}}</nav>
+    {{if .MultiFlow}}<div class="flow-switch" role="group" aria-label="Flows in {{.BranchName}}">{{$g := .Group}}{{range .Flows}}<button type="button" class="flow-tab {{if .Default}}is-default{{end}}" data-flow-tab="{{.ID}}" data-flow-for="{{$g}}">{{template "i" "workflow"}}{{.Name}}</button>{{end}}</div>{{end}}
+  </header>
+  <div class="chip-rail" role="toolbar" aria-label="Intents in {{.BranchName}}">
+    {{range .Cards}}<button type="button" class="intent-chip {{if .T.Selected}}is-sel{{end}} {{if .Stale}}is-stale{{end}}" {{.T.Attrs}} title="{{.Name}}: {{statusLabel .Status}}{{if .Locked}}, locked{{end}}">
+      <i class="sdot {{statusClass .Status}}" aria-hidden="true"></i><code>{{.Key}}</code>{{if .Locked}}<span class="chip-lock" aria-label="locked">{{template "i" "lock"}}</span>{{end}}{{if .Amb}}<span class="amb-count" title="{{len .Amb}} open {{plural (len .Amb) "question" "questions"}}">{{template "i" "circle-help"}}{{len .Amb}}</span>{{end}}
+      {{if .Viewers}}<span class="chip-viewers">{{range .Viewers}}<span class="avatar xs ring-c" style="{{bg .Color}}" title="{{.Name}} is {{.Verb}}">{{.Initials}}</span>{{end}}</span>{{end}}
+    </button>{{else}}<span class="empty">No intents in this branch yet.</span>{{end}}
+  </div>
+
+  <div class="flows" id="{{.Group}}">
+    {{range .Flows}}<section class="flow-pane {{if .Default}}is-default{{end}}" data-flow="{{.ID}}" aria-label="Flow {{.Name}}">
+      <div class="canvas pz" id="pz-{{.ID}}" data-anchor="{{aFlow .ID}}-canvas" tabindex="0" aria-label="Flow canvas {{.Name}}: drag to pan, wheel or plus and minus keys to zoom, 0 to fit">
+        <div class="pz-stage">{{.SVG}}</div>
+      </div>
+      <div class="flow-bar">
+        <button type="button" class="flow-title {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}}>{{template "i" "workflow"}}<b>{{.Name}}</b><code>{{.Key}}</code></button>
+        {{template "pill" .Status}}{{if .Locked}}<span class="meta" title="Locked">{{template "i" "lock"}}Locked</span>{{end}}
+        {{if .Errors}}<span class="meta bad">{{template "i" "circle-x"}}{{len .Errors}} validation {{plural (len .Errors) "error" "errors"}}</span>{{else}}<span class="meta good" title="Start and end reachable, tasks map to intents, lanes map to actor roles, gateway conditions set, boundary error codes declared">{{template "i" "circle-check"}}Flow checks pass</span>{{end}}
+        {{if .CanValidate}}<button class="btn btn-sm" type="button" data-on:click="@post('{{vurl "flow" .ID}}')">{{template "i" "shield-check"}}Validate and lock</button>{{end}}
+        {{if .Errors}}<ul class="flow-errors">{{range .Errors}}<li>{{.}}</li>{{end}}</ul>{{end}}
+      </div>
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button class="icon-btn" type="button" data-pz-act="out" data-pz-for="pz-{{.ID}}" aria-label="Zoom out" title="Zoom out (-)">{{template "i" "minus"}}</button>
+        <span class="zoom-val" data-pz-val="pz-{{.ID}}" aria-hidden="true"></span>
+        <button class="icon-btn" type="button" data-pz-act="in" data-pz-for="pz-{{.ID}}" aria-label="Zoom in" title="Zoom in (+)">{{template "i" "plus"}}</button>
+        <span class="zoom-sep" aria-hidden="true"></span>
+        <button class="icon-btn" type="button" data-pz-act="fit" data-pz-for="pz-{{.ID}}" aria-label="Fit to screen" title="Fit to screen (0)">{{template "i" "maximize"}}</button>
+      </div>
+    </section>{{else}}<div class="flow-pane is-default"><div class="canvas empty-canvas"><p class="empty">No BPMN flow covers {{.BranchName}} yet. Ask the agent to draft one.</p></div></div>{{end}}
+  </div>
+
+  <aside class="drawer" data-class:open="{{.DrawerKeys}}.includes($sel)" aria-label="Intent inspector">
+    {{range .Cards}}<article class="insp" data-show="$sel == {{jsstr .Key}}" {{if not .Selected}}style="display:none"{{end}}>
+      <header class="insp-head">
+        <div class="insp-title"><code class="insp-key">{{.Key}}</code><h2>{{.Name}}</h2></div>
+        <button class="icon-btn" type="button" data-on:click="$sel = ''" data-drawer-close aria-label="Close inspector" title="Close (Esc)">{{template "i" "x"}}</button>
+      </header>
+      <div class="insp-pills">{{template "pill" .Status}}{{if .Locked}}<span class="pill pill-muted" title="{{.LockReason}}">{{template "i" "lock"}}Locked</span>{{end}}<span class="pill {{.BadgeClass}}">{{.Badge}}</span></div>
+      {{if .Viewers}}<div class="viewers">{{template "viewers" .Viewers}}</div>{{end}}
+      {{if .Desc}}<p class="insp-desc">{{.Desc}}</p>{{end}}
+
+      <section class="insp-sec">
+        <h3>Input</h3>
+        {{if .Input}}<table class="io"><tbody>{{range .Input}}<tr><th scope="row"><code>{{.Name}}</code>{{if .Required}}<span class="req-mark">required</span>{{end}}</th><td><code class="io-type">{{.Type}}</code>{{if .Constraints}}<span class="io-c">{{.Constraints}}</span>{{end}}</td></tr>{{end}}</tbody></table>{{else}}<p class="empty">No input.</p>{{end}}
+        <h3>Output</h3>
+        {{if .Output}}<table class="io"><tbody>{{range .Output}}<tr><th scope="row"><code>{{.Name}}</code></th><td><code class="io-type">{{.Type}}</code>{{if .Constraints}}<span class="io-c">{{.Constraints}}</span>{{end}}</td></tr>{{end}}</tbody></table>{{else}}<p class="empty">No output.</p>{{end}}
+      </section>
+
+      {{if .Errors}}<section class="insp-sec"><h3>Errors</h3><ul class="err-list">{{range .Errors}}<li><code class="err">{{.Code}}</code><span>{{.When}}</span></li>{{end}}</ul></section>{{end}}
+
+      <section class="insp-sec">
+        <h3>Who may call it</h3>
+        <div class="tags">{{range .Roles}}<span class="tag tag-role">{{template "i" "users"}}{{.}}</span>{{else}}<span class="muted">No actor role yet.</span>{{end}}</div>
+        {{if .Pre}}<h3>Preconditions</h3><ul class="plain">{{range .Pre}}<li>{{.}}</li>{{end}}</ul>{{end}}
+        {{if or .Effects .Emits}}<h3>Effects</h3>{{if .Effects}}<ul class="plain">{{range .Effects}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .Emits}}<div class="tags emits">{{range .Emits}}<span class="tag">{{.}}</span>{{end}}</div>{{end}}{{end}}
+      </section>
+
+      <section class="insp-sec">
+        <h3>Used in</h3>
+        {{if or .Flows .Screens}}<ul class="uses">
+          {{range .Flows}}<li><a href="{{.Href}}">{{template "i" "workflow"}}<span><b>{{.Name}}</b><small>{{.Detail}}</small></span></a>{{template "pill" .Status}}</li>{{end}}
+          {{range .Screens}}<li><a href="{{.Href}}">{{template "i" "smartphone"}}<span><b>{{.Name}}</b><small>{{.Detail}}</small></span></a>{{template "pill" .Status}}</li>{{end}}
+        </ul>{{else}}<p class="empty">Not used by any flow or screen yet.</p>{{end}}
+        <p class="impact-note {{if .Stale}}is-stale{{end}}">{{if .Stale}}{{template "i" "triangle-alert"}}{{else}}{{template "i" "info"}}{{end}}<span>{{.Impact}}</span></p>
+      </section>
+
+      <section class="insp-sec">
+        <h3>Trace</h3>
+        <div class="tags">{{range .Reqs}}<span class="tag" data-trace-key="{{.}}">{{.}}</span>{{else}}<span class="muted">No requirement traced.</span>{{end}}</div>
+      </section>
+
+      {{if .Amb}}<section class="insp-sec"><h3>Open questions</h3><ul class="amb-mini">{{range .Amb}}<li>{{.Text}}{{if .Assumption}}<span class="muted">Assumption: {{.Assumption}}</span>{{end}}{{if .By}}<span class="muted">Flagged by {{.By}}</span>{{end}}</li>{{end}}</ul></section>{{end}}
+      {{if .CanValidate}}<div class="insp-actions"><button class="btn btn-sm" type="button" data-on:click="@post('{{vurl "intent" .ID}}')">{{template "i" "shield-check"}}Validate and lock</button></div>{{end}}
+    </article>{{end}}
+  </aside>
+</div>
+{{end}}{{end}}

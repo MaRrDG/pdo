@@ -1,0 +1,18 @@
+{{/* ------------------------------------------------------------ brief */}}
+{{define "brief"}}{{with .Brief}}
+<div class="brief-grid">
+  <article class="paper" data-anchor="brief">
+    <header class="paper-head">{{template "i" "lock"}}<div><h1>Initial input, v0</h1><p class="muted">Frozen baseline gathered by {{.GatheredBy}} on {{.Input.GatheredAt.Format "2 Jan 2006"}}</p></div></header>
+    <pre class="brief" data-client-content>{{range .Segments}}{{if .Req}}<mark class="req" id="src-{{.Req}}" data-class:on="$req == {{jsstr .Req}}" title="{{.Req}}">{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</pre>
+    <footer class="hash {{if .HashOK}}ok{{else}}bad{{end}}">{{if .HashOK}}{{template "i" "shield-check"}}Content hash verified{{else}}{{template "i" "circle-x"}}Hash mismatch{{end}}<code>{{.Input.ContentHash}}</code></footer>
+    <p class="note">The brief has no update path. New client material becomes an addendum with its own requirements.</p>
+  </article>
+  <section class="panel">
+    <header class="panel-head"><h2>Requirements</h2><span class="muted">Hover one to see where it comes from</span></header>
+    {{if .NoReqsInVer}}<p class="empty">This version holds only the brief. Requirements were accepted in v1.</p>{{end}}
+    <ul class="req-list">{{range .Reqs}}<li class="req-row" data-anchor="{{aReq .Key}}" data-class:on="$req == {{jsstr .Key}}" data-on:mouseenter="$req = '{{.Key}}'" data-on:mouseleave="$req = ''">
+      <code class="key">{{.Key}}</code><span class="kind kind-{{.Kind}}">{{.Kind}}</span><span class="req-text">{{.Text}}</span>{{if eq .Status "accepted"}}<span class="pill st-validated">{{template "i" "lock"}}Accepted</span>{{else}}{{template "pill" .Status}}{{end}}</li>{{end}}</ul>
+  </section>
+</div>
+{{end}}{{end}}
+

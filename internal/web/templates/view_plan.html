@@ -1,0 +1,67 @@
+{{/* ------------------------------------------------------------ plan
+  Summary strip (one bar segment per branch), top-level branches, then the
+  board: Phase 1 MVP, Phase 2, and Not planned with the open questions.
+  Cards are selectable targets; intent chips are links into Intents & BPMN. */}}
+{{define "plan"}}{{with .Plan}}
+<div class="plan">
+  {{with .Summary}}<section class="plan-sum" aria-label="Plan status">
+    <div class="sum-main">
+      <p class="sum-line"><b>{{.Validated}} of {{.Branches}}</b> {{plural .Branches "branch" "branches"}} validated</p>
+      <div class="sum-bar" role="img" aria-label="{{.Validated}} of {{.Branches}} branches validated">{{range .Segs}}<span class="seg seg-{{.Status}}" title="{{.Name}}: {{statusLabel .Status}}"></span>{{end}}</div>
+    </div>
+    <ul class="sum-legend">{{range .ByStatus}}<li><i class="sdot {{statusClass .Status}}" aria-hidden="true"></i>{{statusLabel .Status}}<b>{{.N}}</b></li>{{end}}</ul>
+    <span class="sum-sep" aria-hidden="true"></span>
+    <p class="sum-stat">{{template "i" "workflow"}}<span><b>{{.IntentsOK}}/{{.Intents}}</b> intents validated</span></p>
+    {{if .Stale}}<p class="sum-stat warn">{{template "i" "triangle-alert"}}<span><b>{{.Stale}}</b> stale</span></p>{{end}}
+    <a class="sum-stat q" href="#plan-questions">{{template "i" "circle-help"}}<span><b>{{.Questions}}</b> open {{plural .Questions "question" "questions"}}</span></a>
+  </section>{{end}}
+
+  <div class="epics" aria-label="Top-level branches">
+    {{range .Epics}}<div class="epic {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}} tabindex="0" aria-label="Branch {{.Name}}">
+      <span class="epic-name">{{template "i" "git-branch"}}<b>{{.Name}}</b></span>
+      <span class="st-tag"><i class="sdot {{statusClass .Status}}" aria-hidden="true"></i>{{statusLabel .Status}}</span>
+      {{if .Locked}}<span class="meta" title="{{.LockReason}}">{{template "i" "lock"}}Plan locked</span>{{end}}
+      {{if .Children}}<span class="meta">{{.Children}} sub-{{plural .Children "branch" "branches"}}</span>{{end}}
+      {{if .Amb}}<span class="amb-count" title="Open questions in this branch">{{template "i" "circle-help"}}{{.Amb}}</span>{{end}}
+      {{range .Viewers}}<span class="avatar xs ring-c" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}">{{.Initials}}</span>{{end}}
+      {{if .CanValidate}}<button class="btn btn-sm" type="button" data-on:click__stop="@post('{{vurl "branch" .ID}}')">{{template "i" "shield-check"}}Validate plan and lock</button>{{end}}
+    </div>{{end}}
+  </div>
+
+  <div class="board">
+    {{$amb := .Ambiguities}}
+    {{range .Cols}}<section class="col col-{{.Key}}" aria-labelledby="col-{{.Key}}-h">
+      <header class="col-head"><h2 id="col-{{.Key}}-h">{{.Title}}</h2><span class="count" title="{{len .Cards}} {{plural (len .Cards) "card" "cards"}}">{{len .Cards}}</span><p>{{.Hint}}</p></header>
+      <div class="col-cards">
+      {{range .Cards}}<article class="pcard {{if .T.Selected}}is-sel{{end}} {{if eq .Status "proposed"}}is-proposed{{end}} {{if eq .Status "stale"}}is-stale{{end}}" {{.T.Attrs}} tabindex="0" aria-label="Branch {{.Name}}{{if .Phase}}, {{.Phase}}{{end}}">
+        <header class="pcard-top">
+          <span class="crumb">{{range .Crumb}}<span>{{.}}</span><span class="crumb-slash" aria-hidden="true">/</span>{{else}}<span>Top level</span>{{end}}</span>
+          {{range .Viewers}}<span class="avatar xs ring-c" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}">{{.Initials}}</span>{{end}}
+          {{if .Locked}}<span class="lock-ic" title="Locked: {{.LockReason}}" aria-label="Locked">{{template "i" "lock"}}</span>{{end}}
+        </header>
+        <h3>{{.Name}}</h3>
+        <div class="pcard-meta">
+          <span class="st-tag"><i class="sdot {{statusClass .Status}}" aria-hidden="true"></i>{{statusLabel .Status}}</span>
+          {{if and .Phase (ne .PhaseStatus .Status)}}<span class="st-tag">phase <i class="sdot {{statusClass .PhaseStatus}}" aria-hidden="true"></i>{{statusLabel .PhaseStatus}}</span>{{end}}
+          {{if .Assumption}}<span class="pill pill-amber">assumption</span>{{end}}
+          {{if .Amb}}<span class="amb-count" title="{{.Amb}} open {{plural .Amb "question" "questions"}}">{{template "i" "circle-help"}}{{.Amb}}</span>{{end}}
+        </div>
+        {{if .Goal}}<p class="goal">{{.Goal}}</p>{{end}}
+        {{if .Intents}}<div class="ichips" aria-label="Intents">{{range .Intents}}<a class="ichip" href="{{.Href}}" title="{{.Name}} ({{.Key}}): open in Intents and BPMN"><i class="sdot {{statusClass .Status}}" aria-hidden="true"></i>{{.Short}}{{if .Locked}}{{template "i" "lock"}}{{end}}</a>{{end}}</div>
+        {{else if .Candidates}}<div class="cands" aria-label="Candidate intents, not drafted yet">{{range .Candidates}}<span>{{.}}</span>{{end}}</div>{{end}}
+        {{if or .Reqs .ExitCriteria}}<footer class="pcard-foot">
+          <span class="tags">{{range .Reqs}}<span class="tag">{{.}}</span>{{end}}</span>
+          {{if .ExitCriteria}}<button type="button" class="exit-btn" data-exit-toggle="{{.T.Anchor}}" aria-expanded="false">{{template "i" "chevron-right"}}Exit criteria <span class="count">{{len .ExitCriteria}}</span></button>{{end}}
+        </footer>{{end}}
+        {{if .ExitCriteria}}<ul class="exit-list" data-exit-for="{{.T.Anchor}}">{{range .ExitCriteria}}<li>{{.}}</li>{{end}}</ul>{{end}}
+      </article>{{else}}<p class="empty">Nothing here yet.</p>{{end}}
+      </div>
+      {{if .Questions}}<div class="questions" id="plan-questions">
+        <h3>Open questions <span class="count">{{len $amb}}</span></h3>
+        <p class="q-hint">Flagged instead of invented</p>
+        <ul class="amb-list">{{range $amb}}<li><div class="amb-where"><code>{{.Branch}}</code>{{if .Target}}<span class="amb-target">{{.Target}}</span>{{end}}</div><p>{{.Text}}</p>{{if .Assumption}}<p class="muted">Assumption: {{.Assumption}}</p>{{end}}{{if .By}}<p class="muted">Flagged by {{.By}}</p>{{end}}</li>{{else}}<li class="empty">No open questions.</li>{{end}}</ul>
+      </div>{{end}}
+    </section>{{end}}
+  </div>
+</div>
+{{end}}{{end}}

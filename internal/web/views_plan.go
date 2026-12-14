@@ -1,6 +1,7 @@
 package web
 
-// Plan view model: epics, phase columns of branch cards, open questions.
+// Plan view model: summary strip, epics, phase columns of branch cards, open
+// questions (in the "Not planned" column).
 
 import (
 	"sort"
@@ -14,18 +15,20 @@ import (
 // ---------------------------------------------------------------- plan
 
 type ChipVM struct {
-	Key, Name, Status string
-	Locked            bool
+	Key, Short, Name, Status, Href string
+	Locked                         bool
 }
 
 type PlanCardVM struct {
 	ID, Key, Name, Parent, Status string
+	Crumb                         []string // ancestor branch names, root first
 	Phase, PhaseStatus, Goal      string
 	Locked                        bool
 	LockReason                    string
 	Reqs                          []string
 	Intents                       []ChipVM
 	Candidates                    []string
+	ExitCriteria                  []string
 	Amb                           int
 	Assumption                    bool
 	Viewers                       []PresVM
@@ -35,6 +38,7 @@ type PlanCardVM struct {
 type PlanColVM struct {
 	Key, Title, Hint string
 	Cards            []PlanCardVM
+	Questions        bool // this column also lists the open questions
 }
 
 type EpicVM struct {
@@ -51,7 +55,26 @@ type EpicVM struct {
 
 type AmbVM struct{ Branch, Text, Assumption, Target, By string }
 
+// StatusCountVM is one entry of the summary legend.
+type StatusCountVM struct {
+	Status string
+	N      int
+}
+
+// SegVM is one branch in the summary's segmented status bar.
+type SegVM struct{ Name, Key, Status string }
+
+type PlanSummaryVM struct {
+	Branches, Validated int
+	ByStatus            []StatusCountVM
+	Segs                []SegVM
+	Intents, IntentsOK  int
+	Stale               int
+	Questions           int
+}
+
 type PlanVM struct {
+	Summary     PlanSummaryVM
 	Epics       []EpicVM
 	Cols        []PlanColVM
 	Ambiguities []AmbVM
@@ -99,16 +122,57 @@ func branchAmbiguities(sn *domain.Snapshot, b *domain.Branch) []AmbVM {
 	return out
 }
 
+// phaseColumn maps a phase to its board column: 0 MVP, 1 Phase 2, 2 not planned.
+func phaseColumn(ph *domain.Phase) int {
+	switch {
+	case strings.HasPrefix(strings.ToLower(ph.Name), "later"):
+		return 2
+	case ph.Order == 1:
+		return 0
+	case ph.Order == 2:
+		return 1
+	}
+	return 2
+}
+
+// shortIntentKey drops the leading namespace segment of a dotted key
+// ("social.post.create" -> "post.create") for compact chips.
+func shortIntentKey(k string) string {
+	if i := strings.Index(k, "."); i > 0 && strings.Count(k, ".") >= 2 {
+		return k[i+1:]
+	}
+	return k
+}
+
+func statusRank(st string) int {
+	for i, s := range []string{"validated", "accepted", "proposed", "stale", "rejected", "draft", "archived"} {
+		if s == st {
+			return i
+		}
+	}
+	return 99
+}
+
 func (s *Server) planVM(c *pageCtx) *PlanVM {
 	vm := &PlanVM{}
 	sn := c.snap
 	cols := []PlanColVM{
-		{Key: "mvp", Title: "Phase 1 · MVP", Hint: "Committed for the Q1 MVP"},
+		{Key: "mvp", Title: "Phase 1 · MVP", Hint: "Committed first release"},
 		{Key: "p2", Title: "Phase 2", Hint: "Planned after the MVP"},
-		{Key: "open", Title: "Not planned", Hint: "Open questions and branches without a phase"},
+		{Key: "open", Title: "Not planned & open questions", Hint: "No phase yet, or waiting on an answer", Questions: true},
 	}
+	counts := map[string]int{}
 	for _, b := range sn.SortedBranches() {
 		key := b.Key
+		counts[string(b.Status)]++
+		vm.Summary.Branches++
+		if b.Status == domain.StatusValidated {
+			vm.Summary.Validated++
+		}
+		if b.Status == domain.StatusStale {
+			vm.Summary.Stale++
+		}
+		vm.Summary.Segs = append(vm.Summary.Segs, SegVM{Name: b.Name, Key: b.Key, Status: string(b.Status)})
 		viewers := s.others(c, func(e realtime.Presence) bool { return e.BranchKey == key || e.Focus == key })
 		ambs := branchAmbiguities(sn, b)
 		for i := range ambs {
@@ -141,7 +205,14 @@ func (s *Server) planVM(c *pageCtx) *PlanVM {
 		if pb, ok := sn.Branches[b.ParentID]; ok {
 			parent = pb.Name
 		}
-		base := PlanCardVM{ID: b.ID, Key: b.Key, Name: b.Name, Parent: parent, Status: string(b.Status), Reqs: reqKeys(sn, b.Trace.RequirementIDs),
+		var crumb []string
+		anc := sn.BranchAncestors(b.ID) // self first, root last
+		for i := len(anc) - 1; i >= 1; i-- {
+			if ab, ok := sn.Branches[anc[i]]; ok {
+				crumb = append(crumb, ab.Name)
+			}
+		}
+		base := PlanCardVM{ID: b.ID, Key: b.Key, Name: b.Name, Parent: parent, Crumb: crumb, Status: string(b.Status), Reqs: reqKeys(sn, b.Trace.RequirementIDs),
 			Amb: len(ambs), Assumption: b.Trace.Assumption, Viewers: viewers,
 			T: s.target(c, domain.TypeBranch, b.ID, "", b.Key, anchorBranch(b.Key), b.Name, "Branch", b.Trace.RequirementIDs)}
 		if lock != nil {
@@ -158,25 +229,32 @@ func (s *Server) planVM(c *pageCtx) *PlanVM {
 				card.T.Anchor = anchorBranch(b.Key) + "-" + ph.ID
 			}
 			card.Phase, card.PhaseStatus, card.Goal, card.Candidates = ph.Name, string(ph.Status), ph.Goal, ph.Candidates
+			card.ExitCriteria = ph.ExitCriteria
 			card.Reqs = uniq(append(append([]string(nil), card.Reqs...), reqKeys(sn, ph.Trace.RequirementIDs)...))
 			card.Assumption = card.Assumption || ph.Trace.Assumption
 			for _, iid := range ph.IntentIDs {
 				if it, ok := sn.Intents[iid]; ok {
-					card.Intents = append(card.Intents, ChipVM{Key: it.Key, Name: it.Name, Status: string(it.Status), Locked: lockOf(sn, domain.TypeIntent, it.ID) != nil})
+					card.Intents = append(card.Intents, ChipVM{Key: it.Key, Short: shortIntentKey(it.Key), Name: it.Name, Status: string(it.Status),
+						Locked: lockOf(sn, domain.TypeIntent, it.ID) != nil,
+						Href:   s.hrefFor("intents", c.q, map[string]string{"branch": b.Key, "focus": it.Key})})
 				}
 			}
-			col := 2
-			switch {
-			case strings.HasPrefix(strings.ToLower(ph.Name), "later"):
-				col = 2
-			case ph.Order == 1:
-				col = 0
-			case ph.Order == 2:
-				col = 1
-			}
-			cols[col].Cards = append(cols[col].Cards, card)
+			cols[phaseColumn(ph)].Cards = append(cols[phaseColumn(ph)].Cards, card)
 		}
 	}
+	for st, n := range counts {
+		vm.Summary.ByStatus = append(vm.Summary.ByStatus, StatusCountVM{Status: st, N: n})
+	}
+	sort.Slice(vm.Summary.ByStatus, func(i, j int) bool {
+		return statusRank(vm.Summary.ByStatus[i].Status) < statusRank(vm.Summary.ByStatus[j].Status)
+	})
+	for _, it := range sn.Intents {
+		vm.Summary.Intents++
+		if it.Status == domain.StatusValidated {
+			vm.Summary.IntentsOK++
+		}
+	}
+	vm.Summary.Questions = len(vm.Ambiguities)
 	vm.Cols = cols
 	return vm
 }

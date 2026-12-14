@@ -69,7 +69,7 @@ AI output always arrives as a **proposal**, and the same code path a human uses 
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | Go + Datastar, server-rendered (templ) | Server stays authoritative. Permissions can't be bypassed from the client. SSE gives live collaboration and streaming AI output. Ships as one binary. |
+| D1 | Go + Datastar, server-rendered (`html/template` or templ: builder's choice) | Server stays authoritative. Permissions can't be bypassed from the client. SSE gives live collaboration and streaming AI output. Ships as one binary. |
 | D2 | Versions are immutable full snapshots + stored diff | Trivial "what did v3 look like" and diff between any two versions. Artefact sizes are small (JSON), so storage is cheap. |
 | D3 | One policy engine, one command path for humans **and** agents | Rules out a separate, weaker path for AI. |
 | D4 | Agents produce *proposals* (typed JSON, schema-validated), never writes | AI can't mutate state; it can only suggest. |
@@ -87,7 +87,20 @@ AI output always arrives as a **proposal**, and the same code path a human uses 
 | A4 | Real-time collaboration is per-entity (structured edits + live refresh + presence), not character-level co-typing. | Agreed in design talk |
 | A5 | LLM provider: Claude via `github.com/anthropics/anthropic-sdk-go/v2`, model `claude-opus-5-5`, structured outputs. POC uses scripted agents. | Builder |
 
-## 7. Out of scope (v0.1)
+## 7. Calls made after the builder review (please check)
+
+| # | Call |
+|---|---|
+| C1 | A lock covers its target + structural children in the **same stage** only (plan lock ≠ intents lock). |
+| C2 | `approve` holders can **override a lock** directly (reason required, audited). Otherwise a single Lead deadlocks. |
+| C3 | Every op carries `OriginAgent`. Agent-made approve/validate/lock ops are rejected **even if a human commits them**. |
+| C4 | Requirements are versioned (proposed → accepted). Accepting needs `validate` on `input`. Accepted requirements are immutable. |
+| C5 | Stale = a screen that binds an intent whose I/O/errors changed. A flow is stale only if it fails validation or actor roles/errors changed. |
+| C6 | Drafts are per user. |
+| C7 | Diff paths address list items by stable key (`/input/body/...`), never by index. |
+| C8 | Export = HEAD, scoped to branches with a validated plan. Every in-scope artefact must be validated. |
+
+## 8. Out of scope (v0.1)
 
 Final visual/aesthetic design, client-facing portal, billing, the real ymirr API integration, a
 freeform drag-and-drop BPMN modeler, and character-level CRDT editing.

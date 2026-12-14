@@ -47,7 +47,7 @@ and then routes their proposals through the policy engine.
 |---|---|
 | **Input** | One branch (and its phases), its requirements, existing intents/actor roles/flows for that branch, user instruction; for change requests: the ChangeSet + **code-computed** ImpactReport |
 | **Output** | `Proposal` with ops on `intent` (key, name, input/output FieldSpecs, errors, allowed_actor_roles, preconditions, effects, emits), `actor_role`, `flow` (lanes, nodes, edges, conditions, boundary errors); `impact_explanation` (prose explaining the given ImpactReport) |
-| **Must** | Follow the key convention `<branch>.<entity>.<verb>`. Reuse an existing intent instead of creating a duplicate for another channel. Every task node references an intent. Every gateway branch has a condition. Every error path ends somewhere. |
+| **Must** | Follow the key convention `<top-level-branch>.<entity>.<verb>`, with `branch_id` set to the owning sub-branch. Reuse an existing intent instead of creating a duplicate for another channel. Every task node references an intent. Every gateway branch has a condition. Every error path ends somewhere. |
 | **Must not** | Compute impact itself (it receives it). Touch other branches' intents unless the user's request names them explicitly. Mark anything validated. |
 | **Validation in code** | `ValidateFlow` and intent schema checks run on the proposal before it is shown. Failing proposals are returned with the errors. |
 | **Permissions** | User's `read` on plan/intents/bpmn for the branch scope; commit under the user's `intents`/`bpmn` rights. |

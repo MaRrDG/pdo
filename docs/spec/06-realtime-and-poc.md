@@ -54,7 +54,7 @@ with presence. It is a **throwaway proof of concept**, not the production codeba
 
 ### Screens
 
-1. **Sign in as:** Mario (Lead), Ana (Designer, Social), Radu (Analyst), Client (Viewer). Sets a cookie.
+1. **Sign in as:** Mario (Lead), Ana (Designer), Radu (Analyst), Client (Viewer), all project-scoped. Sets a cookie.
    The server resolves the principal from it. A header switch lets the user change identity quickly.
 2. **Layout:** top bar (project, version selector `v0…vN`, presence avatars, current user/role) and left
    **stepper** (Brief → Plan → Intents & BPMN → Wireframe → Approvals → Export), each step with
@@ -87,12 +87,14 @@ with presence. It is a **throwaway proof of concept**, not the production codeba
 2. Ana opens Intents → `social.post.create`. Mario sees "Ana: viewing social.post.create".
 3. Ana asks the agent for 1000 chars + photo, and the proposal streams in. She clicks Commit, gets a
    **"Needs approval: LOCKED"** result, and CR-0001 is created. Mario's Approvals badge updates live.
-4. Mario opens CR-0001 and sees the diff, impact (flow node and Compose screen stale) and trace REQ-004.
-   He approves, **v4** appears for both users live, and the Compose screen shows **stale**.
-5. Ana regenerates the stale screens and commits; it's allowed, giving **v5**.
+4. Mario opens CR-0001 and sees the diff, the impact (the flow node references the changed intent but
+   is still valid, and the Compose screen will go stale) and trace REQ-004. He approves, **v4** appears
+   for both users live, and the Compose screen shows **stale**.
+5. Ana regenerates the stale screens and commits. The wireframe is accepted but not locked, so the
+   commit is allowed, giving **v5**.
 6. Client (Viewer) sees everything read-only. Asking the agent as Client yields "no permission to
    propose". This shows that agents inherit the user's permissions.
-7. Mario validates, runs Export, and downloads the package.
+7. Mario validates the wireframe (**v6**), runs Export, and downloads the package.
 
 ### Deployment (demo)
 

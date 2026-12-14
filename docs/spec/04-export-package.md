@@ -45,20 +45,23 @@ Validated Version ──▶ export.BuildPackage() ──▶ DraftPackage (our fo
   Internal IDs are listed in an optional `_ids` map for round-trips.
 * `content_hash` is computed over the canonical JSON (sorted keys). Re-exporting the same version gives
   byte-identical output.
-* Only `validated` artefacts are included. If anything in scope is `proposed` or `stale`, the export fails at check time.
+* **What gets exported:** the HEAD version. Versions have no status of their own. **Export scope** is
+  the set of branches whose plan is validated (default), or a subset the exporter picks.
+  Every artefact in scope must be `validated`. Anything `proposed`, `accepted` or `stale` in scope
+  blocks the export. Branches out of scope are excluded and listed as info.
 
 ## 3. Consistency checks (Go, deterministic)
 
 | Code | Check | Severity |
 |---|---|---|
-| PKG001 | Version is validated and equals HEAD (or explicitly chosen) | blocking |
+| PKG001 | Exported version is HEAD; export scope is non-empty | blocking |
 | PKG002 | Baseline hash matches the stored InitialInput hash | blocking |
 | PKG003 | Every artefact traces to ≥1 requirement or is flagged `assumption` | warning |
 | PKG004 | Intent keys unique; every reference (phase→intent, node→intent, component→intent) resolves | blocking |
 | PKG005 | `ValidateFlow` passes for every flow | blocking |
 | PKG006 | `ValidateWireframe` passes for every wireframe | blocking |
 | PKG007 | Every intent is used by ≥1 flow **and** ≥1 screen action (or flagged `internal`) | warning |
-| PKG008 | No artefact in `stale` or `proposed` status | blocking |
+| PKG008 | Every in-scope artefact is `validated` (none `proposed`, `accepted` or `stale`) | blocking |
 | PKG009 | No open ChangeRequest targets this version's artefacts | warning |
 | PKG010 | Every requirement of kind `functional` is covered by ≥1 intent | warning |
 

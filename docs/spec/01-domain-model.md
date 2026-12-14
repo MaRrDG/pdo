@@ -57,17 +57,21 @@ There is no update path at the storage layer. The repository type has only `Crea
 Postgres, a trigger rejects `UPDATE`/`DELETE`. If the client sends new material later, it becomes an
 **Addendum**: a new `InitialInput` row with `kind=addendum` and its own requirements. v0 is never edited.
 
-### Requirement — **immutable**
+### Requirement — **immutable once accepted**
 `id`, `key` (`REQ-001`), `input_id`, `text`, `source_span` (character offsets into the brief), `kind`
-(`goal | functional | constraint | non_functional | open_question`), `confidence`, `created_by`.
-Requirements are proposed by the Discovery agent and accepted by a human. Once accepted, they are frozen.
+(`goal | functional | constraint | non_functional | open_question`), `status` (`proposed | accepted`),
+`confidence`, `created_by`.
+Requirements live in the **version snapshot**. v0 holds only the InitialInput, and requirements are
+first added in v1. The Discovery agent proposes them (`add requirement`, status `proposed`). A human
+accepts them with `transition requirement→accepted`, which needs `validate` on stage `input`. Once
+accepted, a requirement's text and span are frozen: `Evaluate` returns `IMMUTABLE`.
 
 ### Version — **immutable**
 | Field | Type | Notes |
 |---|---|---|
 | id | ULID | |
 | project_id | ULID | |
-| number | int | v0 = baseline (contains only InitialInput + Requirements), then 1, 2, 3… |
+| number | int | v0 = baseline (contains only the InitialInput), then 1, 2, 3… |
 | parent_id | ULID? | null only for v0 |
 | snapshot | JSONB | full state: branches, phases, actor roles, intents, flows, wireframes, locks |
 | changeset | ChangeSet | diff vs parent (see §5) |
@@ -81,7 +85,8 @@ Requirements are proposed by the Discovery agent and accepted by a human. Once a
 ### Draft — the only mutable thing
 `id`, `project_id`, `base_version_id`, `owner` (user), `ops` (ChangeSet being built), `status`
 (`open | committed | converted_to_cr | discarded`). Edits from the UI and accepted agent proposals
-collect here. **Committing** a draft runs the policy engine over every op (02-governance §4):
+collect here. **Drafts are per user.** There are no shared drafts: each collaborator works in their
+own draft and sees the others' work as versions and presence. **Committing** a draft runs the policy engine over every op (02-governance §4):
 * all ops `ALLOW`, giving a new `Version` with `parent = HEAD`. If HEAD moved, the draft is rebased first, and conflicts block the commit.
 * any op `REQUIRE_APPROVAL`: the whole draft becomes one `ChangeRequest`. It is never split silently.
 * any op `DENY`: the commit is refused with a reason. The draft remains so it can be fixed.
@@ -102,10 +107,10 @@ collect here. **Committing** a draft runs the policy engine over every op (02-go
 ### Intent — single source of truth for an action
 | Field | Type | Notes |
 |---|---|---|
-| id, key | | key is unique per project: `<branch>.<entity>.<verb>`, e.g. `social.post.create` |
+| id, key | | key is unique per project: `<top-level-branch>.<entity>.<verb>`, e.g. `social.post.create` |
 | name | string | "Create post" |
 | description | string | |
-| branch_id | ULID | owning branch |
+| branch_id | ULID | owning (sub-)branch, e.g. `social.posts`; scoping and permissions use this |
 | input | []FieldSpec | what it receives |
 | output | []FieldSpec | what it returns |
 | errors | []ErrorSpec | `{code, when}` e.g. `POST_TOO_LONG` |
@@ -126,7 +131,7 @@ intent never holds them. Two screens that call `social.post.create` call the sam
 ```
 BpmnFlow { id, key, name, branch_id, status, trace,
   lanes:  [ {id, actor_role_id} ],
-  nodes:  [ {id, type, label, lane_id?, intent_id?, error_code?, timer?} ],
+  nodes:  [ {id, type, label, lane_id?, intent_id?, error_code?, attached_to?, timer?} ],   // attached_to: task node id (boundaryError)
   edges:  [ {id, from, to, condition?, is_default?} ] }
 node.type ∈ startEvent | endEvent | task | userTask | serviceTask |
             exclusiveGateway | parallelGateway | boundaryError | intermediateTimer
@@ -136,12 +141,12 @@ Rules enforced in code (`ValidateFlow`):
 2. Every `task`, `userTask` and `serviceTask` references an existing intent (`intent_id`).
 3. A `userTask` sits in a lane whose actor role is in that intent's `allowed_actor_roles`.
 4. Every outgoing edge of an `exclusiveGateway` has a condition, or is marked `is_default`.
-5. A `boundaryError.error_code` must be in the attached intent's `errors`.
+5. A `boundaryError` has `attached_to` a task node, and its `error_code` must be in that task's intent `errors`.
 
 ### FunctionalWireframe
 ```
 FunctionalWireframe { id, branch_id, status, trace, screens: [Screen], journeys: [Journey] }
-Screen  { id, key, name, actor_role_ids, flow_node_ids,          // which BPMN steps it realises
+Screen  { id, key, name, status, actor_role_ids, flow_node_ids,  // status per screen (stale tracking); flow_node_ids = BPMN steps it realises
           components: [ Component ], states: [ "empty"|"loading"|"error"|<entity state> ] }
 Component { id, kind: field|display|list|action|state_badge|nav,
             label, bind: {intent_id, side: input|output, field}?,   // fields bind to intent I/O
@@ -154,8 +159,12 @@ that intent's input or output. An action is shown only on screens whose actor ro
 the intent. Every intent error has an `on_error` handling path.
 
 ### Lock
-`{id, target: EntityRef | Stage | Branch, reason, locked_by, at}`. Locks are part of the version
+`{id, target: EntityRef | Stage | Branch, stage, reason, locked_by, at}`. Locks are part of the version
 snapshot, because locking is itself a versioned change. Moving an entity to `validated` adds a lock on it.
+**A lock covers its target and that target's structural children in the same stage only.** For
+example, validating the Social plan locks Social's branches and phases (the plan stage). It does not
+lock the intents, flows or wireframes under Social. Assigning an intent to a locked phase is an op on
+that phase, so it needs approval.
 
 ### Membership / Role / RolePermission → see [02-governance.md](02-governance.md)
 
@@ -207,12 +216,17 @@ type Op struct {
     Kind       string          // "add" | "remove" | "update" | "assign" | "unassign" | "transition" | "lock" | "unlock"
     EntityType string          // "intent", "phase", "branch", "flow", "wireframe", "actor_role", "lock"
     EntityID   string
-    Path       string          // JSON pointer inside the entity for "update", e.g. "/input/2/constraints/max"
+    Path       string          // pointer inside the entity, e.g. "/input/body/constraints/max_length"
     Before     json.RawMessage // exact previous value (required for update/remove) → makes diffs reviewable and revertible
     After      json.RawMessage
+    OriginAgent string         // "" if typed by a human; agent name if the op came from an agent proposal (provenance survives a human commit)
 }
 type ChangeSet struct { BaseVersionID string; Ops []Op }
 ```
+**List items are addressed by stable key, never by index.** FieldSpec, error, node, edge, screen and
+component lists are keyed by `name`, `code` or `id`. To add a list item, use op kind `add` with the
+item's key path, e.g. `/input/photo`. This keeps diffs deterministic and makes rebase conflicts detectable.
+
 `Diff(versionA, versionB) ChangeSet` is deterministic: entities are ordered by stable ID and fields by
 JSON pointer. Applying `Diff(a,b)` to `a` yields `b`. Property tests check this.
 
@@ -228,6 +242,13 @@ ImpactReport { flows: [{flow_id, node_ids, kind: "references_changed_intent" | "
 ```
 It **applies the changeset to a copy** and reruns `ValidateFlow`/`ValidateWireframe`, so "would
 break flow X" is computed, not guessed. AI may *explain* the report but never computes it.
+
+**Stale rules.** The app applies these automatically as extra `transition→stale` ops inside the same new Version:
+* A **Screen** becomes stale if any intent it binds or calls had its `input`, `output` or `errors` changed.
+* A **Flow** becomes stale only if `ValidateFlow` fails after apply, or a referenced intent's
+  `allowed_actor_roles` or `errors` changed. Otherwise the impact report lists its nodes as
+  "references changed intent (still valid)".
+* An **Intent** changed through an approved CR keeps its status. A validated intent stays validated and locked.
 
 ## 7. Go package layout (target)
 

@@ -2,7 +2,12 @@
 
 This example is also the **seed data of the POC demo**.
 
-People: **Mario** (Lead), **Ana** (Product Designer, scoped to `branch:social`), **Radu** (Business Analyst), **Client** (Client Viewer).
+People (all project-scoped): **Mario** (Lead), **Ana** (Product Designer), **Radu** (Business Analyst), **Client** (Client Viewer).
+
+Version timeline: **v0** brief only → **v1** requirements + plan (accepted) → **v2** Posts intents,
+actor roles, flow, wireframe (accepted) → **v3** Mario validates the Social plan, Posts intents and
+flow (the wireframe stays *accepted*). The **POC seed ends at v3**. The demo then creates live: **v4**
+(approved CR) → **v5** (regenerated stale screens) → **v6** (wireframe validated) → export.
 
 ## Step 0 — Initial input (v0, frozen)
 
@@ -13,7 +18,7 @@ People: **Mario** (Lead), **Ana** (Product Designer, scoped to `branch:social`),
 >
 > **Goals:** increase weekly engagement; keep the community safe.
 
-Requirements accepted by Mario (extracted by the Discovery agent, each with `source_span`):
+Requirements: proposed by the Discovery agent, each with a `source_span`. Mario accepts them in v1 (`validate` on `input`):
 
 | Key | Kind | Text |
 |---|---|---|
@@ -45,9 +50,10 @@ Ambiguities it flags rather than invents:
 * "ranked feed" is not in the brief, so it is marked `assumption: true`
 * Are stories visible to all members or to followers only?
 
-The team edits the proposal. Radu moves Story to Phase 2 and removes the ranked feed. Mario accepts it
-and commits **v1** with the reason "Initial plan agreed in kickoff". Mario then validates the Social plan,
-which **locks** it.
+Mario puts the proposal into his draft and edits it in the kickoff: he moves Story to Phase 2 and
+removes the ranked feed. He accepts the requirements and the plan, then commits **v1** with the reason
+"Initial plan agreed in kickoff". The plan is *accepted*, not yet validated, so intents can still be
+assigned to phases freely.
 
 ## Step 2 — Intents & BPMN for Social → Posts (v2, v3)
 
@@ -59,14 +65,15 @@ The Intents & BPMN agent proposes (abridged):
 | `social.post.react` | post_id, reaction: enum(like, clap, fire) | reaction_count | member | POST_NOT_FOUND | — |
 | `social.post.report` | post_id, reason: enum(spam, abuse, other), note: text? | report_id | member | ALREADY_REPORTED | Post: published → flagged |
 | `social.post.moderate` | post_id, decision: enum(keep, hide), note: text? | status | moderator | POST_NOT_FOUND | Post: flagged/pending_review → published / hidden |
-| `social.feed.list` | cursor?: string | posts[], next_cursor | member, moderator | — | — |
+| `social.post.list_flagged` | cursor?: string | posts[], next_cursor | moderator | — | — |
+| `social.feed.list` *(owned by `social.feed`)* | cursor?: string | posts[], next_cursor | member, moderator | — | — |
 
-Actor roles: `member`, `moderator`.
+The post intents are owned by sub-branch `social.posts`. Actor roles: `member`, `moderator`.
 
 **Flow `social.publish-post`:**
 ```
  Lane member:     (start) → [userTask: Create post ⟨social.post.create⟩] ──▶ <auto-check: contains flagged terms?>
-                                     └─(boundaryError POST_TOO_LONG)→ (end: rejected)
+                                     └─(boundaryError POST_TOO_LONG, attached_to "Create post")→ (end: rejected)
                   <gateway> ──no (default)──▶ (end: published)
                   <gateway> ──yes──▶
  Lane moderator:  [userTask: Review post ⟨social.post.moderate⟩] ──▶ <decision?> ──keep──▶ (end: published)
@@ -75,10 +82,11 @@ Actor roles: `member`, `moderator`.
 `ValidateFlow` passes: both user tasks' lanes match their intents' actor roles, the gateway has a
 condition and a default, and the boundary error code exists on the intent.
 
-Ana (Designer, `edit` on intents in Social) commits **v2**. Mario validates the Posts intents and flow,
-which locks them, and commits **v3**.
+Ana (Designer, `edit` on intents/bpmn/wireframe) commits the intents, actor roles, flow and the
+wireframe from Step 3 together as **v2**. Mario then validates the Social plan, the Posts intents and
+the flow, which locks them, and commits **v3**. He leaves the wireframe *accepted* for now.
 
-## Step 3 — Functional wireframe (part of v3)
+## Step 3 — Functional wireframe (committed in v2)
 
 The Wireframe agent generates screens bound to intents:
 ```
@@ -86,13 +94,16 @@ The Wireframe agent generates screens bound to intents:
 │ list ⟨social.feed.list → posts[]⟩       │   │ field  body  ⟨create.input.body⟩    │
 │  each: body · author · reactions        │   │        counter "0/500"              │
 │  [React ▾] ⟨social.post.react⟩          │   │ field  run   ⟨create.input.run_id⟩  │
-│  [Report]  ⟨social.post.report⟩ → modal │   │ [Publish] ⟨social.post.create⟩      │
-│ [+ New post] → Compose                  │   │   ok → Feed · POST_TOO_LONG → inline│
-└─────────────────────────────────────────┘   │   AUTHOR_MUTED → banner             │
-┌ Moderation queue (moderator) ───────────┐   └─────────────────────────────────────┘
-│ list flagged/pending posts              │
-│ [Keep] [Hide] ⟨social.post.moderate⟩    │   states: empty · loading · error
+│     POST_NOT_FOUND → inline             │   │ [Publish] ⟨social.post.create⟩      │
+│  [Report]  ⟨social.post.report⟩ → modal │   │   ok → Feed · POST_TOO_LONG → inline│
+│     ALREADY_REPORTED → inline           │   │   AUTHOR_MUTED → banner             │
+│ [+ New post] → Compose                  │   └─────────────────────────────────────┘
 └─────────────────────────────────────────┘
+┌ Moderation queue (moderator) ───────────────────┐
+│ list ⟨social.post.list_flagged → posts[]⟩       │
+│ [Keep] [Hide] ⟨social.post.moderate⟩            │   states: empty · loading · error
+│     POST_NOT_FOUND → inline                     │
+└─────────────────────────────────────────────────┘
 Journey "publish-post" ↔ flow social.publish-post: Feed → Compose → Feed | Moderation queue
 ```
 `ValidateWireframe` passes: every action is bound to an intent, every error is handled, and the
@@ -107,12 +118,14 @@ Ana tells the Intents agent: *"Client called: posts should allow up to 1000 char
    update intent social.post.create /input/body/constraints/max_length  500 → 1000
    update intent social.post.create /input/-   add {name: photo, type: file, required: false, constraints: {mime: image/*, max_mb: 10}}
    ```
-2. `CommitDraft` evaluates each op. `social.post.create` is **validated, so it is locked**. Ana has `edit`
-   on intents but not `approve`, so the result is **REQUIRE_APPROVAL** (`LOCKED`). Nothing is overwritten.
+2. Both ops carry `OriginAgent: intents-bpmn`. `CommitDraft` evaluates each op.
+   `social.post.create` is **validated, so it is locked**. Ana has `edit` on intents but not `approve`,
+   so the result is **REQUIRE_APPROVAL** (`LOCKED`). Nothing is overwritten. If Mario had made the same
+   request, his `approve` would allow a lock override with a reason.
 3. A ChangeRequest **CR-0001** is created (status `proposed`, `via_agent: intents-bpmn`):
    * **Impact, computed in code:** flow `social.publish-post`: node "Create post" references the
-     changed intent and is still valid. Screen "Compose post": field `body` counter shows "500", so it
-     is now **stale**, and a new input `photo` has no component, so it is **stale** too.
+     changed intent and is still valid, because actor roles and errors are unchanged. Screen "Compose
+     post" binds the changed intent's input, so it will go **stale**.
    * **Trace:** REQ-004 "short text posts". The Governance agent notes: *"1000 chars + photo stretches
      'short text posts'. Confirm with the client and consider recording an addendum to v0."*
 4. Mario sees the approval card and approves it. He cannot approve his own CR, but this one is Ana's.
@@ -124,7 +137,8 @@ Ana tells the Intents agent: *"Client called: posts should allow up to 1000 char
 
 ## Step 5 — Export
 
-Mario validates the wireframe and the export checks run. PKG007 warns that `social.feed.list` is not
+Mario validates the wireframe, which commits **v6**, and the export checks run. The scope is Social,
+whose plan is validated. PKG007 warns that `social.feed.list` and `social.post.list_flagged` are not
 used by any flow. Mario accepts the warning. The package `pdo.package/v0.1` for **v6** is built with
 hash `sha256:…` and handed to the `ymirr` adapter stub, flagged `unverified_target_contract`.
 

@@ -27,26 +27,38 @@ Membership     { user_id, project_id, role_id, scope: project | branch:<id> }
 * The default is deny. Only `allow` entries exist, so there is no ordering problem with deny rules.
 * `edit` means the user can commit changes directly to unlocked artefacts. `propose` means they can only create change requests.
 * `approve` means they can decide change requests for that stage and scope. `validate` means they can move artefacts to `validated`, which locks them.
-* Nobody can edit `InitialInput` or `Requirement`. Not even `admin` is allowed. These are immutable by construction, not by permission.
+* Nobody can edit `InitialInput` or an *accepted* `Requirement`. Not even `admin` is allowed. These are immutable by construction, not by permission.
+* **Scope resolution.** A branch-scoped membership grants rights only on entities owned by that branch
+  or its sub-branches. **Project-level entities** need a project-scoped membership: InitialInput,
+  Requirements, ActorRoles, stage locks and export. Every project member implicitly has `read` on
+  project-level entities.
 
 ### Default role templates (editable per project)
 
 | Role | input | plan | intents | bpmn | wireframe | export | governance |
 |---|---|---|---|---|---|---|---|
-| **Lead** (PDO lead) | read | edit, approve, validate | edit, approve, validate | edit, approve, validate | edit, approve, validate | export | manage_members, lock |
+| **Lead** (PDO lead) | read, edit, validate | edit, approve, validate | edit, approve, validate | edit, approve, validate | edit, approve, validate | export | manage_members, lock |
 | **Product Designer** | read | propose | edit | edit | edit | read | — |
-| **Business Analyst** | read | edit | edit | propose | propose | read | — |
+| **Business Analyst** | read, edit | edit | edit | propose | propose | read | — |
 | **Client Viewer** | read | read | read | read | read | — | — |
 
-A membership can be scoped. "Ana is Product Designer on `branch:social` only" means her `edit` on
-intents covers Social intents only. In other branches she has only what her other memberships give her.
+`edit` on `input` covers only adding *proposed* requirements and addenda. It never covers the brief
+itself or accepted requirements.
+
+A membership can be scoped. "Ana is Product Designer on `branch:social` only" would mean her `edit`
+on intents covers Social-owned intents only, and she couldn't add ActorRoles (project-level). In the
+demo seed, every membership is project-scoped, to keep things simple.
 
 ## 3. Locks
 
 An artefact is locked when it is `validated`. Branches, phases or whole stages can also be locked
-explicitly, for example "the plan for v3 is signed off". **A lock turns `edit` into `propose`.** Even a
-user with `edit` must go through approval. Only `approve` holders can accept the change. A lock does
-not affect `read`.
+explicitly, for example "the plan for v3 is signed off". A lock covers its target and its structural
+children **in the same stage only** (01-domain-model, Lock). **A lock turns `edit` into `propose`.**
+Even a user with `edit` must go through approval, and only `approve` holders can accept the change.
+
+`approve` holders can apply a change to a locked artefact directly, as a **lock override**. The
+override needs a reason and is recorded on the Version and in the audit log. Without it, a project
+with a single Lead would deadlock, because nobody can approve their own CR. A lock does not affect `read`.
 
 ## 4. Policy evaluation (pure function, single choke point)
 
@@ -60,18 +72,22 @@ type Decision struct {
 func Evaluate(p Principal, op Op, snap Snapshot, perms PermissionSet) Decision
 ```
 Algorithm, in order, first match wins:
-1. Target is `InitialInput` or `Requirement`: **DENY** (`IMMUTABLE`).
-2. Principal has no `read` on the stage or scope: **DENY** (`NO_ACCESS`).
-3. Target, or one of its ancestors (branch, phase, stage), is locked:
-   * principal has `propose` or `edit`: **REQUIRE_APPROVAL** (`LOCKED`)
+1. Target is `InitialInput` or an accepted `Requirement`: **DENY** (`IMMUTABLE`).
+2. Op came from an agent (`op.OriginAgent != ""`) and is `approve`, `transition→validated`, `lock` or
+   `unlock`: **DENY** (`AGENT_FORBIDDEN`). This applies whoever commits the op.
+3. Principal has no `read` on (stage, scope): **DENY** (`NO_ACCESS`).
+4. Special ops: `transition→validated` needs `validate`, `lock`/`unlock` needs `lock`, `export` needs
+   `export`. **ALLOW** if held, otherwise **DENY** (`NO_PERMISSION`).
+5. Target, or a same-stage ancestor, is locked:
+   * principal has `approve` on (stage, scope): **ALLOW**, with `LockOverride` recorded and a reason required
+   * principal has `edit` or `propose`: **REQUIRE_APPROVAL** (`LOCKED`)
    * else **DENY**
-4. Principal has `edit` on (stage, scope): **ALLOW**
-5. Principal has `propose` on (stage, scope): **REQUIRE_APPROVAL** (`NO_EDIT_PERMISSION`)
-6. Else **DENY** (`NO_PERMISSION`).
+6. Principal has `edit` on (stage, scope): **ALLOW**
+7. Principal has `propose` on (stage, scope): **REQUIRE_APPROVAL** (`NO_EDIT_PERMISSION`)
+8. Else **DENY** (`NO_PERMISSION`).
 
-Special ops: `transition→validated` needs `validate`, `lock`/`unlock` needs `lock`, `export` needs
-`export`. A ChangeRequest decision needs `approve` on every (stage, scope) the CR's ops touch. A
-**requester can never approve their own CR**, even if they hold `approve`.
+A ChangeRequest decision needs `approve` on every (stage, scope) the CR's ops touch. A **requester can
+never approve their own CR**, even if they hold `approve`. Approvers use the lock override instead.
 
 `Evaluate` has no I/O and no AI. It is table-tested with one test per row of §2 and §4.
 
@@ -118,8 +134,10 @@ These are requirements on the platform, not suggestions to the model. Every one 
    asks "change the max length of posts to 1000" on a validated intent. The agent produces the
    ChangeSet. `CommitDraft` returns `REQUIRE_APPROVAL`, so a ChangeRequest is created with the diff,
    the reason, the impact report and `via_agent`. Nothing is overwritten.
-6. **Agents never decide change requests and never validate or lock.** `approve`, `validate` and `lock`
-   ops are rejected whenever `ViaAgent != ""`, whatever the user's own rights. A human must click.
+6. **Agents never decide change requests and never validate or lock.** Every op carries its
+   provenance (`OriginAgent`). `approve`, `validate`, `lock` and `unlock` ops that came from an agent are
+   rejected, whatever the user's own rights, and **even when a human commits them**. A human must
+   create these ops by clicking.
 7. **Every agent run is recorded** as an `AgentRun` with `on_behalf_of`, the inputs, the output, the
    validation result and the policy decision.
 
@@ -135,7 +153,7 @@ Reason: "Client wants longer posts (call 12 Dec)"
 Blocked by: LOCKED intent social.post.create (validated in v3 by Mario)
 Diff:     intent social.post.create  /input/body/constraints/max_length   500 → 1000
 Impact:   flow social.publish-post: node "Validate post" (references changed intent) — still valid
-          screen "Compose post": field "body" counter label — needs update (stale)
+          screen "Compose post": binds changed intent input (body, new photo) → stale
 Trace:    REQ-004 "Users can share short text posts…"
 [Approve] [Reject] (comment required on reject)
 ```

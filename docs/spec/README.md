@@ -64,6 +64,7 @@ AI output always arrives as a **proposal**, and the same code path a human uses 
 | [04-export-package.md](04-export-package.md) | Draft package format, consistency checks, ymirr adapter (**assumption**) |
 | [05-e2e-example.md](05-e2e-example.md) | Worked example: brief → Social branch → intents/BPMN → wireframe → change needing approval |
 | [06-realtime-and-poc.md](06-realtime-and-poc.md) | Real-time/presence design with Datastar + scope of the POC demo |
+| [07-strict-governance-and-contributions.md](07-strict-governance-and-contributions.md) | **Strict mode:** every change needs another human's approval, stage sign-off gates, solo self-approval with reason, contributions view |
 
 ## 5. Decisions
 

@@ -1,0 +1,70 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · {{.Project.Name}} · PDO Studio</title>
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/datastar.js"></script>
+</head>
+<body data-signals="{{.Signals}}">
+<div id="sse" hidden data-init="@get({{jsstr .StreamURL}}, {openWhenHidden: true, retry: 'always', retryMaxCount: 1000})"></div>
+{{template "topbar" .}}
+<div class="shell">
+  {{template "stepper" .}}
+  <main class="main {{if .Agent}}with-agent{{end}}">
+    {{template "content" .}}
+    {{if .Agent}}{{template "agent-panel" .}}{{end}}
+  </main>
+</div>
+<div id="toast"></div>
+</body>
+</html>{{end}}
+
+{{define "topbar"}}<header id="topbar" class="topbar">
+  <div class="brand"><span class="logo">◆</span> PDO Studio <span class="sep">/</span> <strong>{{.Project.Name}}</strong> <span class="muted">· {{.Project.ClientName}}</span></div>
+  <div class="menu ver-menu">
+    <button class="menu-btn {{if .ReadOnly}}ro{{end}}" type="button">v{{.ViewNum}} {{if .ReadOnly}}· read-only{{else}}· HEAD{{end}} ▾</button>
+    <div class="menu-list">
+      {{range .Versions}}<a class="menu-item {{if .Current}}current{{end}}" href="{{.Href}}"><b>v{{.Number}}</b>{{if .IsHead}} <span class="chip chip-ok">HEAD</span>{{end}} <span class="muted">{{.Author}} · {{short .Reason 48}}</span></a>{{end}}
+    </div>
+  </div>
+  <div id="presence-bar" class="presence-bar" title="Who is here">
+    {{range .Presence}}<span class="pres {{if .IsMe}}me{{end}}" title="{{.Name}} ({{.Role}}) · {{.Where}}"><span class="avatar" style="{{bg .Color}}">{{.Initials}}</span><span class="pres-text"><b>{{.Name}}</b>{{if .IsMe}} (you){{end}} <span class="muted">{{.Where}}</span>{{if .Typing}} <span class="typing">✎</span>{{end}}</span></span>{{end}}
+  </div>
+  <div class="spacer"></div>
+  <button class="btn btn-ghost" type="button" data-on:click="confirm('Reset the demo to the seed state (v3) for everyone?') && @post('/p/acme/reset')">Reset demo</button>
+  <div class="menu user-menu">
+    <button class="menu-btn me-btn" type="button"><span class="avatar" style="{{bg .Me.Color}}">{{.Me.Initials}}</span> {{.Me.Name}} <span class="muted">· {{.Me.RoleName}}</span> ▾</button>
+    <div class="menu-list right">
+      <div class="menu-head">Sign in as…</div>
+      {{range .Users}}<form method="post" action="/signin"><input type="hidden" name="user" value="{{.ID}}"><input type="hidden" name="next" value="{{$.Path}}"><button class="menu-item {{if .Active}}current{{end}}" type="submit"><span class="avatar sm" style="{{bg .Color}}">{{.Initials}}</span> {{.Name}} <span class="muted">{{.RoleName}}</span></button></form>{{end}}
+      <form method="post" action="/signout"><button class="menu-item" type="submit">Sign out</button></form>
+    </div>
+  </div>
+</header>{{end}}
+
+{{define "stepper"}}<nav id="stepper" class="stepper">
+  <div class="stepper-title">Cycle</div>
+  {{range $i, $s := .Steps}}<a class="step {{if $s.Active}}active{{end}}" href="{{$s.Href}}"><span class="step-n">{{add $i 1}}</span><span class="step-label">{{$s.Label}}</span>{{if $s.Badge}}<span class="badge {{if $s.Mine}}badge-hot{{end}}" title="{{$s.Badge}} open change request(s){{if $s.Mine}}, {{$s.Mine}} awaiting your decision{{end}}">{{$s.Badge}}</span>{{end}}<span class="dots">{{range $s.Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}">{{.Initials}}</span>{{end}}</span></a>{{end}}
+  <div class="stepper-sep"></div>
+  {{with .HistoryStep}}<a class="step {{if .Active}}active{{end}}" href="{{.Href}}"><span class="step-n">⟲</span><span class="step-label">{{.Label}}</span><span class="dots">{{range .Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}">{{.Initials}}</span>{{end}}</span></a>{{end}}
+  <div class="stepper-foot">
+    <div><b>{{.Me.Name}}</b> · {{.Me.RoleName}}</div>
+    <div class="muted">HEAD is v{{.Head}}{{if .OpenCRs}} · {{.OpenCRs}} open CR{{end}}</div>
+  </div>
+</nav>{{end}}
+
+{{define "signin"}}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · PDO Studio</title><link rel="stylesheet" href="/static/app.css"></head>
+<body class="signin-body">
+<div class="signin">
+  <div class="brand big"><span class="logo">◆</span> PDO Studio</div>
+  <p class="muted">Proof of concept · {{.Project.Name}}. No real auth: pick who you are. The server resolves permissions from this identity.</p>
+  <div class="signin-grid">
+  {{range .Users}}<form method="post" action="/signin"><input type="hidden" name="user" value="{{.ID}}"><input type="hidden" name="next" value="{{$.Next}}">
+    <button class="signin-card" type="submit"><span class="avatar lg" style="{{bg .Color}}">{{.Initials}}</span><span><b>{{.Name}}</b><br><span class="muted">{{.RoleName}}</span></span></button></form>{{end}}
+  </div>
+  <p class="muted small">Tip: open a second browser (or a private window) and sign in as someone else to see live updates and presence.</p>
+</div>
+</body></html>{{end}}

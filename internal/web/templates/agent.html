@@ -1,0 +1,59 @@
+{{define "agent-panel"}}<aside id="agent-panel" class="agent">
+  <div class="agent-head"><span class="agent-icon">✦</span> <b>{{.Agent.Title}}</b> <code class="muted">{{.Agent.Name}}</code></div>
+  <details class="contract"><summary class="small muted">Contract · runs as <b>{{.Me.Name}}</b> with {{.Me.Name}}'s permissions</summary>
+    <p class="small">{{.Agent.Role}}</p>
+    <div class="small"><b>Must:</b> {{join .Agent.Must "; "}}</div>
+    <div class="small"><b>Must not:</b> {{join .Agent.MustNot "; "}}</div>
+    <div class="small"><b>Permissions:</b> {{.Agent.Permissions}}</div>
+    <div class="small muted">Scripted stand-in for the real model: deterministic output behind the real Agent interface.</div>
+  </details>
+  <div data-ignore-morph>
+    <textarea class="prompt" rows="3" data-bind:prompt data-on:input__debounce.400ms="@post('{{.TypingURL}}')"></textarea>
+  </div>
+  <div class="agent-actions">
+    <button class="btn btn-primary" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.Agent.RunURL}}')">{{if eq .Agent.Name "wireframe"}}Regenerate stale screens{{else}}Ask agent{{end}}</button>
+    <span class="muted small" data-show="$busy">agent is streaming…</span>
+  </div>
+  {{template "agent-output" .Agent}}
+</aside>{{end}}
+
+{{define "agent-output"}}<div id="agent-output" class="agent-output">{{with .Draft}}{{template "draft" .}}{{else}}<p class="muted small">No open draft. The agent's proposal will appear here; nothing is written until you commit, and Commit goes through the policy engine.</p>{{end}}</div>{{end}}
+
+{{define "draft"}}<div class="draft">
+  <div class="draft-head"><b>Draft</b> <code class="muted">{{.ID}}</code>{{if .Source}} <span class="muted small">from {{.Source}}</span>{{end}}</div>
+  {{if .Rationale}}<p class="small">{{.Rationale}}</p>{{end}}
+  <table class="table diff small"><tbody>{{range .Rows}}<tr><td><span class="opk op-{{.Kind}}">{{.Kind}}</span></td><td><code>{{.Entity}}</code><br><code class="muted">{{.Path}}</code></td><td class="before"><code>{{.Before}}</code></td><td>→</td><td class="after"><code>{{.After}}</code></td><td><span class="chip {{.DecisionClass}}">{{.Decision}}</span></td></tr>{{end}}</tbody></table>
+  {{if .Ambiguities}}<ul class="amb small">{{range .Ambiguities}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  <div class="combined"><span class="chip {{.CombinedClass}}">{{.Combined}}</span></div>
+  <div class="commit-row" data-ignore-morph>
+    <input class="reason" type="text" data-bind:reason placeholder="Reason (required)">
+  </div>
+  <div class="commit-row">
+    <button class="btn btn-primary" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.CommitURL}}')">Commit</button>
+    <button class="btn btn-ghost" type="button" data-on:click="@post('{{.DiscardURL}}')">Discard</button>
+  </div>
+</div>{{end}}
+
+{{define "agent-stream"}}<div id="agent-output" class="agent-output">
+  <div class="agent-run">✦ running as <b>{{.User}}</b> · agent <code>{{.Agent}}</code> · streaming…</div>
+  <ol id="agent-log" class="log"></ol>
+</div>{{end}}
+
+{{define "agent-result"}}<div id="agent-output" class="agent-output">
+  <div class="agent-run">✦ ran as <b>{{.User}}</b> · agent <code>{{.Agent}}</code></div>
+  <ol id="agent-log" class="log">{{range .Lines}}<li>{{.}}</li>{{end}}</ol>
+  {{if .Denied}}<div class="deny-box"><b>No permission to propose.</b> {{.Message}}</div>
+  {{else if .Draft}}{{template "draft" .Draft}}
+  {{else}}{{if .Message}}<p class="muted small">{{.Message}}</p>{{end}}{{end}}
+</div>{{end}}
+
+{{define "commit-result"}}<div id="agent-output" class="agent-output">
+  {{with .Res}}
+  {{if eq .Outcome "change_request"}}<div class="result amber"><b>{{.Message}}</b>
+    <p class="small">Nothing was overwritten. The whole draft became one change request with the diff, the code-computed impact and your reason. An approver must decide.</p>
+    <a class="btn btn-sm" href="{{$.CRHref}}">Open {{.CR.ID}} →</a></div>
+  {{else if eq .Outcome "version"}}<div class="result ok"><b>{{.Message}}</b><p class="small">All ops were ALLOW. Everyone connected sees v{{.Version.Number}} now.</p></div>
+  {{else}}<div class="result deny"><b>{{.Message}}</b><p class="small">The draft is kept so it can be fixed.</p></div>{{end}}
+  {{end}}
+  {{with .Draft}}{{template "draft" .}}{{end}}
+</div>{{end}}

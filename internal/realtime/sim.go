@@ -45,10 +45,13 @@ func (s *Sim) Enabled() bool { return s.enabled.Load() }
 
 // SetEnabled turns the teammate on or off; off removes its cursor at once.
 func (s *Sim) SetEnabled(on bool) {
-	s.enabled.Store(on)
+	remove := ""
 	if !on {
-		s.hub.Remove(SimWho.UserID)
+		remove = SimWho.UserID
 	}
+	// Under the hub lock: a move racing with "off" either lands before the
+	// removal or sees enabled=false (MoveSim checks it under the same lock).
+	s.hub.Switch(func() { s.enabled.Store(on) }, remove)
 }
 
 type simLeg struct {
@@ -97,13 +100,13 @@ func (s *Sim) Run(ctx context.Context) {
 			if sinceChat >= 6 && s.script.Lines != nil {
 				if lines := s.script.Lines(view); len(lines) > 0 && s.rnd.Intn(3) == 0 {
 					sinceChat = 0
-					_ = s.hub.Say(SimWho, view, leg.anchor, leg.x1, leg.y1, lines[s.rnd.Intn(len(lines))], true)
+					_ = s.hub.say(SimWho, view, leg.anchor, leg.x1, leg.y1, lines[s.rnd.Intn(len(lines))], true, s.enabled.Load)
 				}
 			}
 		}
 		f := float64(leg.i) / float64(leg.steps)
 		f = f * f * (3 - 2*f) // ease in-out
-		s.hub.MoveSim(SimWho, view, leg.anchor, leg.x0+(leg.x1-leg.x0)*f, leg.y0+(leg.y1-leg.y0)*f, leg.sel)
+		s.hub.MoveSim(SimWho, view, leg.anchor, leg.x0+(leg.x1-leg.x0)*f, leg.y0+(leg.y1-leg.y0)*f, leg.sel, s.enabled.Load)
 		leg.i++
 	}
 }

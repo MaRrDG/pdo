@@ -26,12 +26,16 @@ import (
 // probe (awaitJoins) and then asserts that the probe stays empty: that proves
 // an endpoint caused no re-render without depending on wall-clock windows.
 func newLiveEnv(t *testing.T) (*env, *web.Server, <-chan realtime.ProjectEvent) {
+	return newLiveEnvWith(t, web.Options{Heartbeat: time.Second})
+}
+
+func newLiveEnvWith(t *testing.T, opt web.Options) (*env, *web.Server, <-chan realtime.ProjectEvent) {
 	bus := realtime.NewBus()
 	hub := realtime.NewHub(bus)
 	hub.Debounce = 0
 	probe, unsub := bus.Subscribe()
 	a := app.New(store.NewMemory(seed.Build()), bus)
-	srv := web.New(a, bus, hub, web.Options{Heartbeat: time.Second})
+	srv := web.New(a, bus, hub, opt)
 	srv.Sim().SetEnabled(false)
 	srv.Cursors().Tick = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
@@ -175,6 +179,7 @@ func TestCursorEndpoint(t *testing.T) {
 	// renders read on the way are the join re-renders still being written
 	// (their bus events were consumed by awaitJoins), not cursor effects.
 	late := 0
+	var marioLayer string
 	awaitEvent(t, marioEv, "Ana's cursor on Mario's stream", func(ev string) bool {
 		if !strings.Contains(ev, `id="cursor-layer"`) || !strings.Contains(ev, `data-u="usr_ana"`) {
 			if isFullRender(ev) {
@@ -190,6 +195,7 @@ func TestCursorEndpoint(t *testing.T) {
 				t.Fatalf("cursor patch lacks %s:\n%s", want, ev)
 			}
 		}
+		marioLayer = ev
 		return true
 	})
 	t.Logf("full renders read before the cursor patch (initial + join re-renders): %d", late)
@@ -199,12 +205,18 @@ func TestCursorEndpoint(t *testing.T) {
 			t.Fatalf("cursor leaked to another view:\n%s", ev)
 		}
 	}
-	// Ana does not get her own cursor back.
-	for _, ev := range collect(anaEv, 100*time.Millisecond) {
-		if strings.Contains(ev, `data-u="usr_ana"`) {
-			t.Fatalf("own cursor echoed:\n%s", ev)
+	// Review fix 3: the layer is rendered once per view per tick and shared,
+	// so Ana receives the very same bytes as Mario (her own cursor included;
+	// live.js hides body[data-me]'s cursors client-side).
+	awaitEvent(t, anaEv, "the shared cursor layer on Ana's stream", func(ev string) bool {
+		if !strings.Contains(ev, `id="cursor-layer"`) || !strings.Contains(ev, `data-u="usr_ana"`) {
+			return false
 		}
-	}
+		if ev != marioLayer {
+			t.Fatalf("viewers of one view got different cursor layers:\n%s\n---\n%s", ev, marioLayer)
+		}
+		return true
+	})
 
 	// bad input
 	for _, body := range []string{`{"a":"<script>","x":0,"y":0}`, `{"a":"view","x":0,"y":0,"s":"a b"}`, `not json`} {
@@ -271,6 +283,7 @@ func TestChatEndpoint(t *testing.T) {
 
 func TestActFlagGoesThroughPolicyOverHTTP(t *testing.T) {
 	e := newEnv(t)
+	e.app.Limits.FlagEvery = 0 // flag rate: TestFlagLimitsOverHTTP
 	ana, client := e.client(seed.Ana), e.client(seed.Client)
 	base := e.app.Head().Number
 

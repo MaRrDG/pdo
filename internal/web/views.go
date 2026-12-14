@@ -180,7 +180,7 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 	sq := url.Values{}
 	sq.Set("view", view)
 	sq.Set("tab", tab)
-	for _, k := range []string{"v", "branch", "cr", "focus"} {
+	for _, k := range []string{"v", "branch", "cr", "focus", "hp"} {
 		if q.Get(k) != "" {
 			sq.Set(k, q.Get(k))
 		}
@@ -191,9 +191,15 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 	pq.Set("typing", "1")
 	pg.TypingURL = "/p/" + seed.Slug + "/presence?" + pq.Encode()
 
+	// Version menu and palette: the latest MenuVersions (plus the one being
+	// viewed); the full list is on History, paginated. Renders stay bounded
+	// however many versions the demo accumulates.
 	vs := s.app.Versions()
 	for i := len(vs) - 1; i >= 0; i-- {
 		v := vs[i]
+		if len(vs)-1-i >= MenuVersions && v.ID != ver.ID {
+			continue
+		}
 		pg.Versions = append(pg.Versions, VersionVM{Number: v.Number, Href: s.hrefFor(view, q, map[string]string{"v": strconv.Itoa(v.Number)}),
 			Current: v.ID == ver.ID, IsHead: v.ID == head.ID, Reason: v.Reason, Author: s.app.UserName(v.Author)})
 	}
@@ -250,7 +256,7 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 	}
 	pg.Palette = s.paletteVM(c, pg)
 	pg.TraceJSON = s.traceJSON()
-	sig := map[string]any{"sel": c.focus, "req": "", "comment": "", "tgt": "", "anc": "", "flag": "", "ask": ""}
+	sig := map[string]any{"sel": c.focus, "req": "", "comment": "", "tgt": "", "anc": "", "flag": "", "ask": "", "ovr": ""}
 	if pg.Agent != nil {
 		sig["prompt"] = pg.Agent.Prompt
 		sig["reason"] = pg.Agent.Reason
@@ -694,16 +700,46 @@ type VersionRowVM struct {
 	Reqs                                []string
 }
 
+// MenuVersions bounds the version menu and the palette's version list;
+// HistoryPage is the History page size (newest first, ?hp=N pages back).
+const (
+	MenuVersions = 20
+	HistoryPage  = 50
+)
+
 type HistoryVM struct {
-	Rows  []VersionRowVM
-	Audit []string
+	Rows             []VersionRowVM
+	Audit            []string
+	Total            int
+	From, To         int    // version numbers shown (newest, oldest)
+	NewerHref, Older string // pagination links ("" = none)
 }
 
 func (s *Server) historyVM(c *pageCtx) *HistoryVM {
 	vm := &HistoryVM{}
 	vs := s.app.Versions()
-	for i := len(vs) - 1; i >= 0; i-- {
+	vm.Total = len(vs)
+	page, _ := strconv.Atoi(c.q.Get("hp"))
+	if page < 0 || page*HistoryPage >= len(vs) {
+		page = 0
+	}
+	top := len(vs) - 1 - page*HistoryPage // newest index on this page
+	bottom := top - HistoryPage + 1
+	if bottom < 0 {
+		bottom = 0
+	}
+	if page > 0 {
+		vm.NewerHref = s.hrefFor("history", url.Values{}, map[string]string{"hp": strconv.Itoa(page - 1)})
+	}
+	if bottom > 0 {
+		vm.Older = s.hrefFor("history", url.Values{}, map[string]string{"hp": strconv.Itoa(page + 1)})
+	}
+	for i := top; i >= bottom; i-- {
 		v := vs[i]
+		if vm.From == 0 && i == top {
+			vm.From = v.Number
+		}
+		vm.To = v.Number
 		base := domain.NewSnapshot()
 		if i > 0 {
 			base = vs[i-1].Snapshot
@@ -912,11 +948,10 @@ func (s *Server) paletteVM(c *pageCtx, pg *Page) []CmdGroupVM {
 		if cr.Status != domain.CRProposed {
 			continue
 		}
-		cmd := CmdVM{Label: "Approve " + cr.ID, Hint: noGlyph(cr.Reason), Icon: "circle-check", Kind: "post", Keywords: "approve cr",
-			URL: "/p/" + seed.Slug + "/crs/" + cr.ID + "/decide?" + url.Values{"d": {"approve"}, "base": {strconv.Itoa(cr.BaseNumber)}}.Encode()}
-		if d := s.app.CanDecideCR(c.p, cr); d.Effect != policy.Allow {
-			cmd.Disabled, cmd.Why = true, humanReason(d.Reasons)
-		}
+		// Opens the approval detail (diff, impact, decide there); the palette
+		// never approves blind.
+		cmd := CmdVM{Label: "Open " + cr.ID, Hint: noGlyph(cr.Reason), Icon: "git-pull-request", Kind: "link", Keywords: "approve review cr change request",
+			Href: "/p/" + seed.Slug + "/approvals?" + url.Values{"cr": {cr.ID}, "focus": {cr.ID}}.Encode()}
 		act.Cmds = append(act.Cmds, cmd)
 	}
 	exp := s.app.Decide(c.p, domain.Op{Kind: domain.OpExport, EntityType: domain.TypeProject, EntityID: s.app.Project().ID})

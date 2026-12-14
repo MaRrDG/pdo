@@ -66,11 +66,30 @@ type Chat struct {
 	Until  time.Time
 }
 
-// Frame is what one view's subscribers render: a cursor-layer update.
+// Frame is what one view's subscribers render: a cursor-layer update. All
+// subscribers of a view get the same Frame value, so Render computes the
+// markup once per view per tick and shares it.
 type Frame struct {
 	View    string
 	Cursors []Cursor
 	Chats   []Chat
+
+	out *sharedRender
+}
+
+type sharedRender struct {
+	once sync.Once
+	s    string
+}
+
+// Render returns fn(f), computed once per frame and shared by every
+// subscriber of the view (render cost is per view, not per viewer).
+func (f Frame) Render(fn func(Frame) string) string {
+	if f.out == nil {
+		return fn(f)
+	}
+	f.out.once.Do(func() { f.out.s = fn(f) })
+	return f.out.s
 }
 
 type cursorSub struct {
@@ -90,17 +109,18 @@ type CursorHub struct {
 	dirty    map[string]bool // views with pending changes
 	now      func() time.Time
 
-	Tick      time.Duration // coalescing tick (default 50ms)
-	Idle      time.Duration // cursor dropped after this long without a move (default 5s)
-	ChatTTL   time.Duration // chat bubble lifetime (default 5s)
-	MaxRate   int           // cursor updates accepted per tab per second (default 20)
-	ChatEvery time.Duration // min interval between chats per user (default 1s)
+	Tick       time.Duration // coalescing tick (default 70ms, about 14 Hz)
+	Idle       time.Duration // cursor dropped after this long without a move (default 5s)
+	ChatTTL    time.Duration // chat bubble lifetime (default 5s)
+	MaxRate    int           // cursor updates accepted per tab per second (default 20)
+	ChatEvery  time.Duration // min interval between chats per user (default 1s)
+	MaxPerView int           // cursors broadcast per view, most recent first (default 25)
 }
 
 func NewCursorHub() *CursorHub {
 	return &CursorHub{cursors: map[string]*Cursor{}, lastChat: map[string]time.Time{}, subs: map[int]*cursorSub{},
-		dirty: map[string]bool{}, now: time.Now, Tick: 50 * time.Millisecond, Idle: 5 * time.Second,
-		ChatTTL: 5 * time.Second, MaxRate: 20, ChatEvery: time.Second}
+		dirty: map[string]bool{}, now: time.Now, Tick: 70 * time.Millisecond, Idle: 5 * time.Second,
+		ChatTTL: 5 * time.Second, MaxRate: 20, ChatEvery: time.Second, MaxPerView: 25}
 }
 
 func domID(prefix, s string) string {
@@ -151,9 +171,14 @@ func (h *CursorHub) Move(who Who, tab, view, anchor string, x, y float64, sel st
 }
 
 // MoveSim positions the simulated teammate (no rate limit; display only).
-func (h *CursorHub) MoveSim(who Who, view, anchor string, x, y float64, sel string) {
+// alive (may be nil) is checked under the hub lock, so a concurrent Switch
+// that turns the teammate off can never be undone by a late move.
+func (h *CursorHub) MoveSim(who Who, view, anchor string, x, y float64, sel string, alive func() bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if alive != nil && !alive() {
+		return
+	}
 	k := who.UserID + "\x00sim"
 	c, ok := h.cursors[k]
 	if !ok {
@@ -171,11 +196,35 @@ func (h *CursorHub) MoveSim(who Who, view, anchor string, x, y float64, sel stri
 func (h *CursorHub) Remove(userID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.removeLocked(userID)
+}
+
+func (h *CursorHub) removeLocked(userID string) {
 	for k, c := range h.cursors {
 		if c.Who.UserID == userID {
 			h.dirty[c.View] = true
 			delete(h.cursors, k)
 		}
+	}
+	keep := h.chats[:0]
+	for _, m := range h.chats {
+		if m.Who.UserID == userID {
+			h.dirty[m.View] = true
+			continue
+		}
+		keep = append(keep, m)
+	}
+	h.chats = keep
+}
+
+// Switch runs set under the hub lock and, if removeUser is not empty, drops
+// that user's cursors and chats in the same critical section (see MoveSim).
+func (h *CursorHub) Switch(set func(), removeUser string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set()
+	if removeUser != "" {
+		h.removeLocked(removeUser)
 	}
 }
 
@@ -207,12 +256,19 @@ func CleanChat(text string) (string, error) {
 
 // Say posts an ephemeral chat bubble (rate-limited per user unless sim).
 func (h *CursorHub) Say(who Who, view, anchor string, x, y float64, text string, sim bool) error {
+	return h.say(who, view, anchor, x, y, text, sim, nil)
+}
+
+func (h *CursorHub) say(who Who, view, anchor string, x, y float64, text string, sim bool, alive func() bool) error {
 	text, err := CleanChat(text)
 	if err != nil || !ValidAnchor(anchor) || view == "" {
 		return ErrBadInput
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if alive != nil && !alive() {
+		return nil
+	}
 	now := h.now()
 	if !sim {
 		if last, ok := h.lastChat[who.UserID]; ok && now.Sub(last) < h.ChatEvery {
@@ -273,11 +329,15 @@ func (h *CursorHub) Flush() {
 	}
 	frames := map[string]Frame{}
 	for view := range h.dirty {
-		f := Frame{View: view}
+		f := Frame{View: view, out: &sharedRender{}}
 		for _, c := range h.cursors {
 			if c.View == view {
 				f.Cursors = append(f.Cursors, *c)
 			}
+		}
+		if h.MaxPerView > 0 && len(f.Cursors) > h.MaxPerView { // keep the most recently moved
+			sort.Slice(f.Cursors, func(i, j int) bool { return f.Cursors[i].Seen.After(f.Cursors[j].Seen) })
+			f.Cursors = f.Cursors[:h.MaxPerView]
 		}
 		for _, m := range h.chats {
 			if m.View == view {

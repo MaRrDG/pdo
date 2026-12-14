@@ -38,3 +38,41 @@ func TestCommitActionLabels(t *testing.T) {
 		t.Fatalf("Client: %+v", client)
 	}
 }
+
+// Review fix 3: the cursor layer is rendered once per view per tick, however
+// many viewers the view has.
+func TestCursorLayerRenderedOncePerView(t *testing.T) {
+	bus := realtime.NewBus()
+	s := New(app.New(store.NewMemory(seed.Build()), bus), bus, realtime.NewHub(bus), Options{})
+	var subs []<-chan realtime.Frame
+	for i := 0; i < 5; i++ {
+		ch, stop := s.cur.Subscribe("intents")
+		defer stop()
+		subs = append(subs, ch)
+	}
+	s.cur.Flush()
+	for _, ch := range subs {
+		<-ch
+	}
+	before := s.layerRenders.Load()
+	who := realtime.Who{UserID: seed.Ana, Name: "Ana", Initials: "AN", Color: "#0891b2"}
+	if err := s.cur.Move(who, "a1", "intents", "view", 0.5, 0.5, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.cur.Flush()
+	var first string
+	for i, ch := range subs {
+		out := s.cursorLayer(<-ch)
+		if i == 0 {
+			first = out
+		} else if out != first {
+			t.Fatal("viewers of one view got different layers")
+		}
+	}
+	if n := s.layerRenders.Load() - before; n != 1 {
+		t.Fatalf("%d renders for 5 viewers of one view", n)
+	}
+	if !strings.Contains(first, `data-u="usr_ana"`) {
+		t.Fatalf("layer: %s", first)
+	}
+}

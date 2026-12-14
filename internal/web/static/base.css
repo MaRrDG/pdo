@@ -219,6 +219,8 @@ mark.req.on { background: var(--accent-soft); border-color: var(--accent); }
 
 /* ---------------------------------------------------------------- history */
 .history { display: grid; grid-template-columns: 1fr 360px; gap: 16px; align-items: start; }
+.timeline-wrap { min-width: 0; }
+.pager { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; } .pager .muted { margin-right: auto; }
 .timeline { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 10px; }
 .ver { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; }
 .ver::before { content: ""; position: absolute; left: -24px; top: 14px; width: 11px; height: 11px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-strong); }

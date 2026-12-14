@@ -39,11 +39,20 @@ type App struct {
 	now        func() time.Time
 	lastExport *ExportResult
 	lastReset  time.Time
+
+	// Limits are the public-demo caps (see limits.go); set before use.
+	Limits       Limits
+	seedVersions int
+	seedCRs      int
+	writes       map[string][]time.Time // per-user write times (last minute)
+	lastFlag     map[string]time.Time
 }
 
 func New(st *store.Memory, bus *realtime.Bus) *App {
 	perms := policy.DefaultRoles()
-	return &App{st: st, perms: perms, agents: agents.Registry(perms), bus: bus, now: time.Now}
+	a := &App{st: st, perms: perms, agents: agents.Registry(perms), bus: bus, now: time.Now, Limits: DefaultLimits()}
+	a.markSeed()
+	return a
 }
 
 // ---------------------------------------------------------------- queries
@@ -277,7 +286,7 @@ func (a *App) DiscardDraft(p policy.Principal, draftID string) error {
 
 // CommitResult is what CommitDraft returns.
 type CommitResult struct {
-	Outcome   string // version | change_request | denied
+	Outcome   string // version | change_request | denied | needs_override (flag only; nothing written)
 	Version   *domain.Version
 	CR        *domain.ChangeRequest
 	Decision  policy.Decision
@@ -353,6 +362,9 @@ func (a *App) commitDraft(p policy.Principal, draftID, reason string) (*CommitRe
 			res.Message = fmt.Sprintf("Already pending as %s — no duplicate created", dup.ID)
 			return res, nil
 		}
+		if err := a.checkWriteRate(p.UserID); err != nil {
+			return nil, err
+		}
 		if n := a.pendingCount(p.UserID); n >= MaxPendingCRsPerUser {
 			return nil, fmt.Errorf("%w: you already have %d pending change requests; withdraw some or wait for a decision", ErrInvalid, n)
 		}
@@ -360,6 +372,7 @@ func (a *App) commitDraft(p policy.Principal, draftID, reason string) (*CommitRe
 		if err != nil {
 			return nil, err
 		}
+		a.noteWrite(p.UserID)
 		res.Outcome = "change_request"
 		res.CR = cr
 		res.Message = fmt.Sprintf("Needs approval: %s — %s created", firstCode(res.Decision.Reasons), cr.ID)
@@ -372,10 +385,14 @@ func (a *App) commitDraft(p policy.Principal, draftID, reason string) (*CommitRe
 	if res.Decision.LockOverride && strings.TrimSpace(reason) == "" {
 		return nil, fmt.Errorf("%w: a lock override needs a reason", ErrInvalid)
 	}
+	if err := a.checkWriteRate(p.UserID); err != nil {
+		return nil, err
+	}
 	v, err := a.newVersion(p, head, d.Ops, reason, origin, "", viaAgent, res.Decision.LockOverride)
 	if err != nil {
 		return nil, err
 	}
+	a.noteWrite(p.UserID)
 	cp := *d
 	cp.Status = domain.DraftCommitted
 	a.st.PutDraft(&cp)
@@ -456,6 +473,9 @@ func traceOf(s *domain.Snapshot, ops []domain.Op) domain.TraceLink {
 
 // newVersion is the only place a Version is created.
 func (a *App) newVersion(p policy.Principal, head *domain.Version, ops []domain.Op, reason, origin, crID, viaAgent string, lockOverride bool) (*domain.Version, error) {
+	if err := a.checkVersionCap(); err != nil {
+		return nil, err
+	}
 	clean := make([]domain.Op, 0, len(ops))
 	for _, op := range ops {
 		if !op.Derived {
@@ -492,6 +512,9 @@ func (a *App) newVersion(p policy.Principal, head *domain.Version, ops []domain.
 }
 
 func (a *App) createCR(p policy.Principal, d *domain.Draft, reason string, res *CommitResult, viaAgent string) (*domain.ChangeRequest, error) {
+	if err := a.checkCRCap(); err != nil {
+		return nil, err
+	}
 	head := a.st.Head()
 	cs := domain.ChangeSet{BaseVersionID: head.ID, Ops: d.Ops}
 	rep, _, err := domain.Impact(head.Snapshot, cs)
@@ -745,9 +768,19 @@ func FlagAmbiguityOp(p policy.Principal, entityType, entityID, target, text stri
 // the principal, so ALLOW -> version, REQUIRE_APPROVAL -> change request,
 // DENY -> refused. It uses a dedicated draft so the user's open agent draft
 // is kept.
-func (a *App) FlagAmbiguity(p policy.Principal, entityType, entityID, target, text string) (*CommitResult, error) {
+//
+// An approver flagging a locked entity would be allowed only as a lock
+// override, and an override needs the approver's own reason: without
+// overrideReason nothing is written and the outcome is "needs_override"
+// (the UI then asks for the reason explicitly). Flags are rate-limited per
+// user (Limits.FlagEvery), capped per entity and deduplicated.
+func (a *App) FlagAmbiguity(p policy.Principal, entityType, entityID, target, text, overrideReason string) (*CommitResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	now := a.now()
+	if last, ok := a.lastFlag[p.UserID]; ok && a.Limits.FlagEvery > 0 && now.Sub(last) < a.Limits.FlagEvery {
+		return nil, fmt.Errorf("%w: one flag every %ds", ErrRateLimited, int(a.Limits.FlagEvery.Seconds()))
+	}
 	head := a.st.Head()
 	if _, ok := head.Snapshot.Raw(entityType, entityID); !ok {
 		return nil, ErrNotFound
@@ -756,10 +789,26 @@ func (a *App) FlagAmbiguity(p policy.Principal, entityType, entityID, target, te
 	if err != nil {
 		return nil, err
 	}
+	if err := a.checkAmbiguities(head.Snapshot, entityType, entityID, text); err != nil {
+		return nil, err
+	}
+	key := head.Snapshot.EntityKey(entityType, entityID)
+	reason := fmt.Sprintf("Flag ambiguity on %s %s", entityType, key)
+	if dec := policy.Evaluate(p, op, head.Snapshot, a.perms); dec.Effect == policy.Allow && dec.LockOverride {
+		why := strings.TrimSpace(overrideReason)
+		if why == "" {
+			return &CommitResult{Decision: dec, Decisions: []policy.Decision{dec}, Outcome: "needs_override",
+				Message: fmt.Sprintf("%s %s is locked: flagging it is a lock override and needs your reason", entityType, key)}, nil
+		}
+		if len([]rune(why)) > MaxAmbiguityLen {
+			return nil, fmt.Errorf("%w: keep the override reason under %d characters", ErrInvalid, MaxAmbiguityLen)
+		}
+		reason += ": " + why
+	}
+	a.lastFlag[p.UserID] = now
 	d := &domain.Draft{ID: a.st.NextID("drf_"), ProjectID: head.ProjectID, BaseVersionID: head.ID, Owner: p.UserID,
 		Status: domain.DraftOpen, Source: "flag-ambiguity", Ops: []domain.Op{op}, CreatedAt: a.now()}
 	a.st.PutDraft(d)
-	reason := fmt.Sprintf("Flag ambiguity on %s %s", entityType, head.Snapshot.EntityKey(entityType, entityID))
 	res, err := a.commitDraft(p, d.ID, reason)
 	if err != nil || res.Outcome == "denied" {
 		cp := *d
@@ -977,6 +1026,7 @@ func (a *App) Reset(p policy.Principal) error {
 	}
 	a.lastReset = a.now()
 	a.st.Load(seed.Build())
+	a.markSeed()
 	a.lastExport = nil
 	a.audit(p, "demo.reset", "project", "", "", "")
 	a.publish(realtime.KindReset, p.UserID)

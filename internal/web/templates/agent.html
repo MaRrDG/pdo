@@ -34,6 +34,10 @@
   {{if eq .Outcome "change_request"}}<div class="result amber">{{template "i" "git-pull-request"}}<div><b>{{.Message}}</b>
     <p class="small">Nothing was overwritten. The whole draft became one change request with the diff, the code-computed impact and the reason. An approver decides.</p>
     <a class="btn btn-sm" href="{{$.CRHref}}">Open {{.CR.ID}}{{template "i" "arrow-right"}}</a></div></div>
+  {{else if eq .Outcome "needs_override"}}<div class="result amber">{{template "i" "lock"}}<div><b>{{.Message}}</b>
+    <p class="small">Nothing was written. As an approver you may still apply it: the lock override and your reason are recorded on the version and in the audit log.</p>
+    <div class="commit-row" data-ignore-morph><input class="reason" type="text" data-bind:ovr maxlength="280" placeholder="Reason for the lock override (required)" aria-label="Lock override reason"></div>
+    <div class="commit-row"><button class="btn btn-primary" type="button" data-indicator:busy data-attr:disabled="$busy || !$ovr.trim()" data-on:click="@post('{{$.OverrideURL}}')">{{template "i" "lock"}}Apply with lock override</button></div></div></div>
   {{else if eq .Outcome "version"}}<div class="result ok">{{template "i" "circle-check"}}<div><b>{{.Message}}</b><p class="small">Every op was allowed. Everyone connected now sees v{{.Version.Number}}.</p></div></div>
   {{else}}<div class="result deny">{{template "i" "circle-x"}}<div><b>{{.Message}}</b><p class="small">Nothing was written.</p></div></div>{{end}}
 {{end}}{{end}}

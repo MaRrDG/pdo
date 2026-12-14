@@ -1,6 +1,8 @@
 {{/* ------------------------------------------------------------ history */}}
 {{define "history"}}{{with .History}}
 <div class="history">
+  <div class="timeline-wrap">
+  {{if or .NewerHref .Older}}<nav class="pager small" aria-label="History pages"><span class="muted">v{{.From}} to v{{.To}} of {{.Total}} versions</span>{{if .NewerHref}}<a class="btn btn-sm" href="{{.NewerHref}}">Newer</a>{{end}}{{if .Older}}<a class="btn btn-sm" href="{{.Older}}">Older</a>{{end}}</nav>{{end}}
   <ol class="timeline">
   {{range .Rows}}<li class="ver {{if .IsHead}}head{{end}}" data-anchor="{{aVersion .Number}}">
     <header><b>v{{.Number}}</b>{{if .IsHead}}<span class="pill pill-ok">HEAD</span>{{end}}<span class="pill pill-muted">{{.Origin}}</span>{{if .CR}}<span class="tag">{{.CR}}</span>{{end}}{{if .Via}}<span class="by">{{template "i" "bot"}}{{.Via}}</span>{{end}}{{if .LockOverride}}<span class="pill pill-warn">{{template "i" "lock"}}lock override</span>{{end}}
@@ -9,6 +11,7 @@
     <details {{if .IsHead}}open{{end}}><summary>{{len .Diff}} {{plural (len .Diff) "change" "changes"}} against the parent</summary>{{template "diff" .Diff}}</details>
   </li>{{end}}
   </ol>
+  </div>
   <aside class="panel audit"><header class="panel-head"><h2>Audit log</h2><span class="muted">append-only</span></header>
     <ul class="mono-list">{{range .Audit}}<li>{{.}}</li>{{else}}<li class="empty">No events since start or reset.</li>{{end}}</ul></aside>
 </div>

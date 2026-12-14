@@ -287,3 +287,35 @@ func (h *Hub) Count() int {
 	defer h.mu.Unlock()
 	return len(h.entries)
 }
+
+// Poke schedules one coalesced presence broadcast (same debounce as joins),
+// for display-only changes that every page should pick up (e.g. the
+// simulated teammate toggle label).
+func (h *Hub) Poke() { h.publish() }
+
+// TryJoin is Join with a per-user cap on concurrent tabs: it refuses (false)
+// when user already has max other tabs connected. A reconnect of the same
+// tab replaces its entry and is never refused. max <= 0 means no cap.
+func (h *Hub) TryJoin(p Presence, max int) (uint64, bool) {
+	h.mu.Lock()
+	if max > 0 {
+		n := 0
+		for k, e := range h.entries {
+			if e.UserID == p.UserID && k != key(p.UserID, p.Tab) {
+				n++
+			}
+		}
+		if n >= max {
+			h.mu.Unlock()
+			return 0, false
+		}
+	}
+	h.gen++
+	p.Gen = h.gen
+	p.LastSeen = h.now()
+	cp := p
+	h.entries[key(p.UserID, p.Tab)] = &cp
+	h.mu.Unlock()
+	h.publish()
+	return p.Gen, true
+}

@@ -8,6 +8,7 @@ import (
 	"html"
 	"html/template"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -87,8 +88,9 @@ func (s *Server) viewAnchors(view string) []string {
 			out = append(out, anchorCheck(r.Code))
 		}
 	case "history":
-		for _, v := range s.app.Versions() {
-			out = append(out, anchorVersion(v.Number))
+		vs := s.app.Versions()
+		for i := len(vs) - 1; i >= 0 && len(out) < 10; i-- { // newest, always on page 1
+			out = append(out, anchorVersion(vs[i].Number))
 		}
 	}
 	if len(out) == 0 {
@@ -147,14 +149,14 @@ type cursorLayerVM struct {
 	Chats   []realtime.Chat
 }
 
-func (s *Server) cursorLayer(f realtime.Frame, me string) string {
-	vm := cursorLayerVM{Chats: f.Chats}
-	for _, c := range f.Cursors {
-		if c.Who.UserID != me {
-			vm.Cursors = append(vm.Cursors, c)
-		}
-	}
-	return s.renderString("cursor-layer", vm)
+// cursorLayer renders a view's cursor layer. It is the same markup for every
+// viewer of the view (rendered once per tick via Frame.Render); each client
+// hides its own user's cursors itself (live.js, body[data-me]).
+func (s *Server) cursorLayer(f realtime.Frame) string {
+	return f.Render(func(f realtime.Frame) string {
+		s.layerRenders.Add(1)
+		return s.renderString("cursor-layer", cursorLayerVM{Cursors: f.Cursors, Chats: f.Chats})
+	})
 }
 
 func whoOf(u domain.User) realtime.Who {
@@ -221,12 +223,26 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request, u domain.Use
 	}
 }
 
+// SimToggleEvery rate-limits the simulated-teammate toggle globally.
+const SimToggleEvery = 3 * time.Second
+
 // handleSim: POST /p/{project}/sim?on=0|1 toggles the simulated teammate
-// (display only, for everyone).
+// (display only, for everyone). Any signed-in user may toggle it, at most
+// once per SimToggleEvery overall; the label change reaches other pages via
+// the debounced presence broadcast (never a direct bus publish).
 func (s *Server) handleSim(w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal) {
 	on := r.URL.Query().Get("on") == "1"
+	s.simMu.Lock()
+	now := time.Now()
+	if !s.simLast.IsZero() && now.Sub(s.simLast) < SimToggleEvery {
+		s.simMu.Unlock()
+		_ = sendToast(datastar.NewSSE(w, r), "warn", "The simulated teammate was just toggled; try again in a few seconds")
+		return
+	}
+	s.simLast = now
+	s.simMu.Unlock()
 	s.sim.SetEnabled(on)
-	s.bus.Publish(realtime.ProjectEvent{Kind: realtime.KindPresence, Actor: u.ID}) // palette label changes
+	s.hub.Poke() // palette label changes on every page, coalesced with presence
 	sse := datastar.NewSSE(w, r)
 	msg := "Simulated teammate turned off"
 	if on {
@@ -417,6 +433,7 @@ type actSignals struct {
 	Flag   string `json:"flag"`
 	Ask    string `json:"ask"`
 	Prompt string `json:"prompt"`
+	Ovr    string `json:"ovr"` // lock-override reason (approver flag on a locked target)
 }
 
 // handleAct: POST /p/{project}/act/{action}?tab= for the floating toolbar.
@@ -439,18 +456,25 @@ func (s *Server) handleAct(w http.ResponseWriter, r *http.Request, u domain.User
 	}
 	switch action {
 	case "flag":
-		res, err := s.app.FlagAmbiguity(p, rt.EntityType, rt.EntityID, rt.PartLabel, sg.Flag)
+		res, err := s.app.FlagAmbiguity(p, rt.EntityType, rt.EntityID, rt.PartLabel, sg.Flag, sg.Ovr)
 		sse := datastar.NewSSE(w, r)
 		if err != nil {
 			_ = sendToast(sse, "err", err.Error())
 			return
 		}
-		vm := map[string]any{"Res": res, "CRHref": "", "Draft": nil, "Title": "Flag ambiguity", "Target": rt.Key, "Anchor": anchor, "User": u.Name}
+		vm := map[string]any{"Res": res, "CRHref": "", "Draft": nil, "Title": "Flag ambiguity", "Target": rt.Key, "Anchor": anchor, "User": u.Name,
+			"OverrideURL": "/p/" + seed.Slug + "/act/flag?" + url.Values{"tab": {r.URL.Query().Get("tab")}}.Encode()}
 		if res.CR != nil {
 			vm["CRHref"] = "/p/" + seed.Slug + "/approvals?cr=" + res.CR.ID + "&focus=" + res.CR.ID
 		}
 		_ = sse.PatchElements(s.renderString("ai-overlay-result", vm))
-		_ = sse.PatchSignals([]byte(`{"flag":""}`))
+		if res.Outcome == "needs_override" {
+			// Nothing written: the overlay asks for the override reason and keeps
+			// the question; the approver must confirm explicitly.
+			_ = sendToast(sse, "warn", res.Message)
+			return
+		}
+		_ = sse.PatchSignals([]byte(`{"flag":"","ovr":""}`))
 		_ = sendToast(sse, outcomeKind(res.Outcome), res.Message)
 	case "refine", "propose":
 		agent := stageAgent[rt.Stage]

@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/starfederation/datastar-go/datastar"
@@ -47,6 +49,8 @@ const MaxBody = 64 << 10
 type Options struct {
 	StreamDelay time.Duration // delay between streamed agent lines
 	Heartbeat   time.Duration // SSE heartbeat interval
+	// MaxTabsPerUser caps concurrent live streams per user (default 8; <0 = no cap).
+	MaxTabsPerUser int
 }
 
 type Server struct {
@@ -58,6 +62,10 @@ type Server struct {
 	tmpl *template.Template
 	opt  Options
 	mux  *http.ServeMux
+
+	layerRenders atomic.Int64 // cursor-layer renders (tests: once per view per tick)
+	simMu        sync.Mutex
+	simLast      time.Time // last simulated-teammate toggle (global rate limit)
 }
 
 var views = map[string]bool{"brief": true, "plan": true, "intents": true, "wireframe": true, "approvals": true, "export": true, "history": true}
@@ -67,6 +75,9 @@ var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 func New(a *app.App, bus *realtime.Bus, hub *realtime.Hub, opt Options) *Server {
 	if opt.Heartbeat == 0 {
 		opt.Heartbeat = 15 * time.Second
+	}
+	if opt.MaxTabsPerUser == 0 {
+		opt.MaxTabsPerUser = 8
 	}
 	funcs := template.FuncMap{
 		"join":  strings.Join,
@@ -357,11 +368,16 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, u domain.U
 	defer unsubFrames()
 	sse := datastar.NewSSE(w, r)
 
-	join := func() uint64 {
-		return s.hub.Join(realtime.Presence{Tab: tab, UserID: u.ID, Name: u.Name, Initials: u.Initials, Role: u.Title, Color: u.Color,
-			View: view, BranchKey: branch, Focus: focus})
+	pres := realtime.Presence{Tab: tab, UserID: u.ID, Name: u.Name, Initials: u.Initials, Role: u.Title, Color: u.Color,
+		View: view, BranchKey: branch, Focus: focus}
+	gen, ok := s.hub.TryJoin(pres, s.opt.MaxTabsPerUser)
+	if !ok {
+		// Every stream costs a subscriber on the bus and the cursor layer:
+		// one user gets at most MaxTabsPerUser live tabs.
+		_ = sendToast(sse, "warn", fmt.Sprintf("Too many open tabs (%d). Close one and reload this page to see live changes.", s.opt.MaxTabsPerUser))
+		return
 	}
-	gen := join()
+	join := func() uint64 { return s.hub.Join(pres) }
 	// Only this connection's entry is removed: a newer stream for the same tab
 	// (reconnect) has a newer generation and survives this deferred Leave.
 	defer func() { s.hub.Leave(u.ID, tab, gen) }()
@@ -394,7 +410,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, u domain.U
 			}
 		case f := <-frames:
 			// Cursor layer only: a small patch, never a page re-render.
-			if err := sse.PatchElements(s.cursorLayer(f, u.ID)); err != nil {
+			if err := sse.PatchElements(s.cursorLayer(f)); err != nil {
 				return
 			}
 		case ev, ok := <-events:

@@ -1,0 +1,484 @@
+[
+  {
+    "name": "discovery-plan | usr_ana | Propose a plan for event sign-ups (REQ-010).",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "add",
+          "entity_type": "phase",
+          "entity_id": "ph_events_later",
+          "after": {
+            "id": "ph_events_later",
+            "branch_id": "br_events",
+            "order": 1,
+            "name": "Later · Event sign-ups",
+            "goal": "Members sign up for club events and races",
+            "candidates": [
+              "list events",
+              "sign up for event",
+              "cancel sign-up"
+            ],
+            "exit_criteria": [
+              "client confirms event sign-ups are in scope"
+            ],
+            "status": "proposed",
+            "trace": {
+              "requirement_ids": [
+                "req_010"
+              ],
+              "assumption": true
+            }
+          },
+          "origin_agent": "discovery-plan"
+        }
+      ],
+      "rationale": "REQ-010 mentions event sign-ups as a later possibility; a proposed (assumption) phase keeps it visible without committing scope.",
+      "ambiguities": [
+        "REQ-010 is an open question: confirm with the client before planning it.",
+        "Do event sign-ups need payment or capacity limits?"
+      ],
+      "questions": [
+        "Should event sign-ups be part of the Q1 MVP (REQ-009)?"
+      ],
+      "lines": [
+        "Running as Ana (agent discovery-plan): reading the frozen brief and 10 accepted requirements.",
+        "Found open question REQ-010 \"Later we may want event sign-ups\" (source span in v0).",
+        "Proposed op: add phase events / Later · Event sign-ups (status proposed, assumption: true, trace REQ-010)",
+        "Ambiguity: REQ-010 is an open question: confirm with the client before planning it.",
+        "Ambiguity: Do event sign-ups need payment or capacity limits?",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "discovery-plan | usr_radu | Propose a plan for event sign-ups (REQ-010).",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "add",
+          "entity_type": "phase",
+          "entity_id": "ph_events_later",
+          "after": {
+            "id": "ph_events_later",
+            "branch_id": "br_events",
+            "order": 1,
+            "name": "Later · Event sign-ups",
+            "goal": "Members sign up for club events and races",
+            "candidates": [
+              "list events",
+              "sign up for event",
+              "cancel sign-up"
+            ],
+            "exit_criteria": [
+              "client confirms event sign-ups are in scope"
+            ],
+            "status": "proposed",
+            "trace": {
+              "requirement_ids": [
+                "req_010"
+              ],
+              "assumption": true
+            }
+          },
+          "origin_agent": "discovery-plan"
+        }
+      ],
+      "rationale": "REQ-010 mentions event sign-ups as a later possibility; a proposed (assumption) phase keeps it visible without committing scope.",
+      "ambiguities": [
+        "REQ-010 is an open question: confirm with the client before planning it.",
+        "Do event sign-ups need payment or capacity limits?"
+      ],
+      "questions": [
+        "Should event sign-ups be part of the Q1 MVP (REQ-009)?"
+      ],
+      "lines": [
+        "Running as Radu (agent discovery-plan): reading the frozen brief and 10 accepted requirements.",
+        "Found open question REQ-010 \"Later we may want event sign-ups\" (source span in v0).",
+        "Proposed op: add phase events / Later · Event sign-ups (status proposed, assumption: true, trace REQ-010)",
+        "Ambiguity: REQ-010 is an open question: confirm with the client before planning it.",
+        "Ambiguity: Do event sign-ups need payment or capacity limits?",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "discovery-plan | usr_ana | Tell me a joke",
+    "proposal": {
+      "ops": null,
+      "rationale": "No recognised planning request.",
+      "ambiguities": [
+        "Scripted demo agent: in this proof of concept I only understand the demo requests. A real deployment would call Claude with the same permission-filtered context. Try: \"Propose a plan for event sign-ups (REQ-010).\""
+      ],
+      "lines": [
+        "Running as Ana (agent discovery-plan): reading the frozen brief and 10 accepted requirements.",
+        "No change proposed.",
+        "Scripted demo agent: in this proof of concept I only understand the demo requests. A real deployment would call Claude with the same permission-filtered context. Try: \"Propose a plan for event sign-ups (REQ-010).\""
+      ]
+    }
+  },
+  {
+    "name": "intents-bpmn | usr_ana | Client called: posts should allow up to 1000 characters and one photo.",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "update",
+          "entity_type": "intent",
+          "entity_id": "int_post_create",
+          "path": "/input/body/constraints/max_length",
+          "before": 500,
+          "after": 1000,
+          "origin_agent": "intents-bpmn"
+        },
+        {
+          "kind": "add",
+          "entity_type": "intent",
+          "entity_id": "int_post_create",
+          "path": "/input/photo",
+          "after": {
+            "name": "photo",
+            "type": "file",
+            "constraints": {
+              "max_mb": 10,
+              "mime": "image/*"
+            }
+          },
+          "origin_agent": "intents-bpmn"
+        }
+      ],
+      "rationale": "Client request (call): longer posts and one optional photo. Errors and actor roles are unchanged, so the publish-post flow stays structurally valid.",
+      "ambiguities": [
+        "\"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0."
+      ],
+      "questions": [
+        "Is one photo the maximum, or could posts carry a gallery later?"
+      ],
+      "lines": [
+        "Running as Ana (agent intents-bpmn): reading social.posts — 6 intents, 1 flows visible to you.",
+        "Matched the request to existing intent social.post.create (REQ-004 \"Members share short text posts\"). Reusing it, not creating a new one.",
+        "Proposed op: update intent social.post.create /input/body/constraints/max_length  500 → 1000",
+        "Proposed op: add intent social.post.create /input/photo  {\"constraints\":{\"max_mb\":10,\"mime\":\"image/*\"},\"name\":\"photo\",\"type\":\"file\"}",
+        "Ambiguity: \"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0.",
+        "Impact is not computed by me: the platform computes it in Go when you commit.",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "intents-bpmn | usr_ana | posts up to 1000 characters",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "update",
+          "entity_type": "intent",
+          "entity_id": "int_post_create",
+          "path": "/input/body/constraints/max_length",
+          "before": 500,
+          "after": 1000,
+          "origin_agent": "intents-bpmn"
+        }
+      ],
+      "rationale": "Client request (call): longer posts and one optional photo. Errors and actor roles are unchanged, so the publish-post flow stays structurally valid.",
+      "ambiguities": [
+        "\"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0."
+      ],
+      "questions": [
+        "Is one photo the maximum, or could posts carry a gallery later?"
+      ],
+      "lines": [
+        "Running as Ana (agent intents-bpmn): reading social.posts — 6 intents, 1 flows visible to you.",
+        "Matched the request to existing intent social.post.create (REQ-004 \"Members share short text posts\"). Reusing it, not creating a new one.",
+        "Proposed op: update intent social.post.create /input/body/constraints/max_length  500 → 1000",
+        "Ambiguity: \"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0.",
+        "Impact is not computed by me: the platform computes it in Go when you commit.",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "intents-bpmn | usr_ana | add a photo",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "add",
+          "entity_type": "intent",
+          "entity_id": "int_post_create",
+          "path": "/input/photo",
+          "after": {
+            "name": "photo",
+            "type": "file",
+            "constraints": {
+              "max_mb": 10,
+              "mime": "image/*"
+            }
+          },
+          "origin_agent": "intents-bpmn"
+        }
+      ],
+      "rationale": "Client request (call): longer posts and one optional photo. Errors and actor roles are unchanged, so the publish-post flow stays structurally valid.",
+      "ambiguities": [
+        "\"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0."
+      ],
+      "questions": [
+        "Is one photo the maximum, or could posts carry a gallery later?"
+      ],
+      "lines": [
+        "Running as Ana (agent intents-bpmn): reading social.posts — 6 intents, 1 flows visible to you.",
+        "Matched the request to existing intent social.post.create (REQ-004 \"Members share short text posts\"). Reusing it, not creating a new one.",
+        "Proposed op: add intent social.post.create /input/photo  {\"constraints\":{\"max_mb\":10,\"mime\":\"image/*\"},\"name\":\"photo\",\"type\":\"file\"}",
+        "Ambiguity: \"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0.",
+        "Impact is not computed by me: the platform computes it in Go when you commit.",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "intents-bpmn | usr_ana | Tell me a joke",
+    "proposal": {
+      "ops": null,
+      "rationale": "No recognised change request.",
+      "ambiguities": [
+        "Scripted demo agent: in this proof of concept I only understand the demo requests. A real deployment would call Claude with the same permission-filtered context. Try: \"Client called: posts should allow up to 1000 characters and one photo.\""
+      ],
+      "lines": [
+        "Running as Ana (agent intents-bpmn): reading social.posts — 6 intents, 1 flows visible to you.",
+        "No change proposed.",
+        "Scripted demo agent: in this proof of concept I only understand the demo requests. A real deployment would call Claude with the same permission-filtered context. Try: \"Client called: posts should allow up to 1000 characters and one photo.\""
+      ]
+    }
+  },
+  {
+    "name": "wireframe | usr_ana | Regenerate stale screens",
+    "proposal": {
+      "ops": null,
+      "rationale": "Nothing to regenerate.",
+      "ambiguities": [
+        "No stale screens found. Scripted demo agent: in this proof of concept I only understand the demo requests. A real deployment would call Claude with the same permission-filtered context."
+      ],
+      "lines": [
+        "Running as Ana (agent wireframe): looking for stale screens.",
+        "No stale screens found."
+      ]
+    }
+  },
+  {
+    "name": "wireframe | usr_ana | Regenerate stale screens",
+    "proposal": {
+      "ops": null,
+      "rationale": "Nothing to regenerate.",
+      "ambiguities": [
+        "No stale screens found. Scripted demo agent: in this proof of concept I only understand the demo requests. A real deployment would call Claude with the same permission-filtered context."
+      ],
+      "lines": [
+        "Running as Ana (agent wireframe): looking for stale screens.",
+        "No stale screens found."
+      ]
+    }
+  },
+  {
+    "name": "intents-bpmn | usr_ana | Client called: posts should allow up to 1000 characters and one photo.",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "update",
+          "entity_type": "intent",
+          "entity_id": "int_post_create",
+          "path": "/input/body/constraints/max_length",
+          "before": 500,
+          "after": 1000,
+          "origin_agent": "intents-bpmn"
+        },
+        {
+          "kind": "add",
+          "entity_type": "intent",
+          "entity_id": "int_post_create",
+          "path": "/input/photo",
+          "after": {
+            "name": "photo",
+            "type": "file",
+            "constraints": {
+              "max_mb": 10,
+              "mime": "image/*"
+            }
+          },
+          "origin_agent": "intents-bpmn"
+        }
+      ],
+      "rationale": "Client request (call): longer posts and one optional photo. Errors and actor roles are unchanged, so the publish-post flow stays structurally valid.",
+      "ambiguities": [
+        "\"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0."
+      ],
+      "questions": [
+        "Is one photo the maximum, or could posts carry a gallery later?"
+      ],
+      "lines": [
+        "Running as Ana (agent intents-bpmn): reading social.posts — 6 intents, 1 flows visible to you.",
+        "Matched the request to existing intent social.post.create (REQ-004 \"Members share short text posts\"). Reusing it, not creating a new one.",
+        "Proposed op: update intent social.post.create /input/body/constraints/max_length  500 → 1000",
+        "Proposed op: add intent social.post.create /input/photo  {\"constraints\":{\"max_mb\":10,\"mime\":\"image/*\"},\"name\":\"photo\",\"type\":\"file\"}",
+        "Ambiguity: \"1000 chars + photo\" stretches REQ-004 \"short text posts\". Confirm with the client and consider recording an addendum to v0.",
+        "Impact is not computed by me: the platform computes it in Go when you commit.",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "governance notes CR-0001",
+    "notes": {
+      "summary": "Ana asks (prepared via agent intents-bpmn): update social.post.create /input/body/constraints/max_length; add social.post.create /input/photo. Reason: \"Client wants longer posts\".",
+      "why_blocked": [
+        "LOCKED — intent social.post.create: social.post.create locked (validated in v3)",
+        "LOCKED — intent social.post.create: social.post.create locked (validated in v3)"
+      ],
+      "risk_notes": [
+        "Screen \"Compose post\" will be marked stale and needs regeneration.",
+        "1000 chars + photo stretches 'short text posts' (REQ-004). Confirm with the client and consider recording an addendum to v0."
+      ],
+      "suggested_reviewers": [
+        "Mario"
+      ],
+      "trace_explanation": "Traces to REQ-004 \"Members share short text posts\"."
+    }
+  },
+  {
+    "name": "wireframe | usr_ana | Regenerate stale screens",
+    "proposal": {
+      "ops": [
+        {
+          "kind": "update",
+          "entity_type": "wireframe",
+          "entity_id": "wf_posts",
+          "path": "/screens/scr_compose/components/c_compose_body/hint",
+          "before": "counter 0/500",
+          "after": "counter 0/1000",
+          "origin_agent": "wireframe"
+        },
+        {
+          "kind": "add",
+          "entity_type": "wireframe",
+          "entity_id": "wf_posts",
+          "path": "/screens/scr_compose/components/c_compose_photo",
+          "after": {
+            "id": "c_compose_photo",
+            "kind": "field",
+            "label": "photo picker",
+            "hint": "optional · image/* · max 10 MB",
+            "bind": {
+              "intent_id": "int_post_create",
+              "side": "input",
+              "field": "photo"
+            }
+          },
+          "origin_agent": "wireframe"
+        },
+        {
+          "kind": "transition",
+          "entity_type": "wireframe",
+          "entity_id": "wf_posts",
+          "path": "/screens/scr_compose/status",
+          "before": "stale",
+          "after": "accepted",
+          "origin_agent": "wireframe"
+        },
+        {
+          "kind": "transition",
+          "entity_type": "wireframe",
+          "entity_id": "wf_posts",
+          "path": "/status",
+          "before": "stale",
+          "after": "accepted",
+          "origin_agent": "wireframe"
+        }
+      ],
+      "rationale": "Only stale screens were regenerated from the current intents; no visual design was added.",
+      "lines": [
+        "Running as Ana (agent wireframe): looking for stale screens.",
+        "Screen \"Compose post\" is stale; regenerating it only.",
+        "Proposed op: update Compose post · field body hint \"counter 0/500\" → \"counter 0/1000\"",
+        "Proposed op: add Compose post · field \"photo picker\" bound to social.post.create.input.photo",
+        "Proposed op: transition screen Compose post stale → accepted",
+        "Proposed op: transition wireframe social.posts.wireframe stale → accepted",
+        "Done. The proposal goes into your draft; Commit runs the policy engine."
+      ]
+    }
+  },
+  {
+    "name": "export review after v6",
+    "review": {
+      "blocking": [],
+      "warnings": [
+        "PKG007: social.feed.list: no flow, no screen action; social.post.list_flagged: no flow, no screen action; social.post.react: no flow; social.post.report: no flow",
+        "PKG010: REQ-006 \"Members post 24h stories\" has no intent; REQ-007 \"Members earn badges for streaks\" has no intent"
+      ],
+      "semantic_findings": [
+        "Intent social.feed.list has no flow; it is only reachable from screens.",
+        "Intent social.post.list_flagged has no flow; it is only reachable from screens.",
+        "Intent social.post.react has no flow; it is only reachable from screens.",
+        "Intent social.post.report has no flow; it is only reachable from screens.",
+        "Story branch has no phase 1 scope (planned for a later phase).",
+        "Gamification branch has no phase 1 scope (planned for a later phase)."
+      ],
+      "release_notes": [
+        "v1 — Initial plan agreed in kickoff; requirements accepted [REQ-001, REQ-002]",
+        "v2 — Posts intents, actor roles, publish-post flow and wireframe [REQ-004, REQ-008]",
+        "v3 — Validate Social plan, Posts intents and publish-post flow [REQ-004, REQ-005, REQ-008]",
+        "v4 — CR-0001: Client wants longer posts [REQ-004]",
+        "v5 — Regenerate stale screens after CR-0001 [REQ-004, REQ-005, REQ-008]",
+        "v6 — Wireframe signed off [REQ-004, REQ-005, REQ-008]"
+      ]
+    }
+  },
+  {
+    "name": "export review on v3",
+    "proposal": {
+      "ops": null,
+      "rationale": "semantic review only; cannot clear a blocking check",
+      "lines": [
+        "Reviewed the draft package."
+      ],
+      "review": {
+        "blocking": [
+          "PKG008: wireframe social.posts.wireframe is accepted"
+        ],
+        "warnings": [
+          "PKG007: social.feed.list: no flow, no screen action; social.post.list_flagged: no flow, no screen action; social.post.react: no flow; social.post.report: no flow",
+          "PKG010: REQ-006 \"Members post 24h stories\" has no intent; REQ-007 \"Members earn badges for streaks\" has no intent"
+        ],
+        "semantic_findings": [
+          "Intent social.feed.list has no flow; it is only reachable from screens.",
+          "Intent social.post.list_flagged has no flow; it is only reachable from screens.",
+          "Intent social.post.react has no flow; it is only reachable from screens.",
+          "Intent social.post.report has no flow; it is only reachable from screens.",
+          "Story branch has no phase 1 scope (planned for a later phase).",
+          "Gamification branch has no phase 1 scope (planned for a later phase)."
+        ],
+        "release_notes": [
+          "v1 — Initial plan agreed in kickoff; requirements accepted [REQ-001, REQ-002]",
+          "v2 — Posts intents, actor roles, publish-post flow and wireframe [REQ-004, REQ-008]",
+          "v3 — Validate Social plan, Posts intents and publish-post flow [REQ-004, REQ-005, REQ-008]"
+        ]
+      }
+    },
+    "review": {
+      "blocking": [
+        "PKG008: wireframe social.posts.wireframe is accepted"
+      ],
+      "warnings": [
+        "PKG007: social.feed.list: no flow, no screen action; social.post.list_flagged: no flow, no screen action; social.post.react: no flow; social.post.report: no flow",
+        "PKG010: REQ-006 \"Members post 24h stories\" has no intent; REQ-007 \"Members earn badges for streaks\" has no intent"
+      ],
+      "semantic_findings": [
+        "Intent social.feed.list has no flow; it is only reachable from screens.",
+        "Intent social.post.list_flagged has no flow; it is only reachable from screens.",
+        "Intent social.post.react has no flow; it is only reachable from screens.",
+        "Intent social.post.report has no flow; it is only reachable from screens.",
+        "Story branch has no phase 1 scope (planned for a later phase).",
+        "Gamification branch has no phase 1 scope (planned for a later phase)."
+      ],
+      "release_notes": [
+        "v1 — Initial plan agreed in kickoff; requirements accepted [REQ-001, REQ-002]",
+        "v2 — Posts intents, actor roles, publish-post flow and wireframe [REQ-004, REQ-008]",
+        "v3 — Validate Social plan, Posts intents and publish-post flow [REQ-004, REQ-005, REQ-008]"
+      ]
+    }
+  }
+]

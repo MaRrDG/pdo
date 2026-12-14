@@ -11,7 +11,7 @@
     {{if .StaleCount}}<span class="pill st-stale">{{template "i" "triangle-alert"}}{{.StaleCount}} stale {{plural .StaleCount "screen" "screens"}}</span>{{end}}
     <span class="pill {{.BadgeClass}}">{{.Badge}}</span>
     <span class="spacer"></span>
-    {{if .CanRegenerate}}<button class="btn btn-sm btn-ai" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.RegenURL}}')">{{template "i" "refresh-cw"}}Regenerate stale screens</button>{{end}}
+    {{if .CanRegenerate}}<button class="btn btn-sm btn-ai" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.RegenURL}}', {payload: {prompt: 'Regenerate stale screens'}})">{{template "i" "refresh-cw"}}Regenerate stale screens</button>{{end}}
     {{if .CanValidate}}{{if .StaleCount}}<span class="muted small">Regenerate stale screens before validating</span>{{else}}<button class="btn btn-sm" type="button" data-on:click="@post('{{vurl "wireframe" .ID}}')">{{template "i" "shield-check"}}Validate and lock</button>{{end}}{{end}}
   </div>
   <div class="ichip-rail" aria-label="Intents used by this wireframe">{{range .Intents}}<span class="ichip" data-ikey="{{.Key}}" title="{{.Name}}"><i class="sdot {{statusClass .Status}}"></i>{{.Key}}{{if .Locked}}{{template "i" "lock"}}{{end}}</span>{{end}}</div>

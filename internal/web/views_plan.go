@@ -78,6 +78,8 @@ type PlanVM struct {
 	Epics       []EpicVM
 	Cols        []PlanColVM
 	Ambiguities []AmbVM
+	Panel       *BranchPanelVM // expanded branch (?branch=), views_plan_panel.go
+	PanelSrc    string
 }
 
 func (s *Server) childrenOf(sn *domain.Snapshot, id string) []*domain.Branch {
@@ -256,6 +258,7 @@ func (s *Server) planVM(c *pageCtx) *PlanVM {
 	}
 	vm.Summary.Questions = len(vm.Ambiguities)
 	vm.Cols = cols
+	vm.Panel, vm.PanelSrc = s.planPanelVM(c), s.planPanelSrc(c)
 	return vm
 }
 

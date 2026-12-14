@@ -16,7 +16,6 @@ import (
 	"pdo/internal/domain"
 	"pdo/internal/policy"
 	"pdo/internal/realtime"
-	"pdo/internal/seed"
 )
 
 // ---------------------------------------------------------------- wireframe
@@ -556,7 +555,7 @@ func (s *Server) wireframeVM(c *pageCtx) *WireframePageVM {
 		}
 		if c.ver.ID == c.head.ID && wv.StaleCount > 0 {
 			wv.CanRegenerate = policy.Has(c.p, s.app.Perms(), policy.Propose, policy.StageWireframe, domain.Target{Stage: policy.StageWireframe, BranchID: w.BranchID}, c.head.Snapshot)
-			wv.RegenURL = "/p/" + seed.Slug + "/agent/wireframe?" + url.Values{"tab": {c.tab}, "branch": {wv.Branch}}.Encode()
+			wv.RegenURL = "/p/" + s.slug + "/agent/wireframe?" + url.Values{"tab": {c.tab}, "branch": {wv.Branch}}.Encode()
 		}
 		vm.Wireframes = append(vm.Wireframes, wv)
 	}

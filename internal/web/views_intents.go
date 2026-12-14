@@ -207,7 +207,7 @@ func (s *Server) intentsVM(c *pageCtx, pg *Page) *IntentsVM {
 	sn := c.snap
 	branchKey := c.q.Get("branch")
 	if branchKey == "" || sn.BranchByKey(branchKey) == nil {
-		branchKey = "social.posts"
+		branchKey = s.demo.IntentsBranch
 		if it := sn.IntentByKey(c.focus); it != nil {
 			branchKey = sn.Branches[it.BranchID].Key
 		}

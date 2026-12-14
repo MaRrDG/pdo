@@ -1,0 +1,72 @@
+/* Plan branch panel (view_plan_panel.html, branch-panel.js): a wide
+   slide-over in the style of the Intents inspector drawer, below the top bar
+   and stepper, over a light scrim. Text inside it stays selectable. Also the
+   brief's :target highlight for "Show in brief" links. */
+
+.bx-scrim { position: fixed; inset: calc(var(--top) + var(--steps)) 0 0 0; z-index: 36; background: rgba(24,24,27,.16); animation: bx-fade .18s ease both; }
+.bx { position: fixed; top: calc(var(--top) + var(--steps)); right: 0; bottom: 0; z-index: 37; width: min(760px, 96vw); overflow-y: auto; overscroll-behavior: contain; padding: 0 24px 128px; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -16px 0 36px -20px rgba(24,24,27,.22); -webkit-user-select: text; user-select: text; animation: bx-in .22s cubic-bezier(.2,.8,.2,1) both; }
+.bx:focus { outline: none; }
+.bx:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@keyframes bx-in { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes bx-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .bx, .bx-scrim { animation: none; } }
+
+.bx-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin: 0 -24px; padding: 16px 18px 12px 24px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bx-title { min-width: 0; }
+.bx-crumb { display: flex; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: 12px; }
+.bx-crumb a { color: var(--muted); }
+.bx-crumb a:hover { color: var(--ink); }
+.bx-head h2 { margin-top: 2px; font-size: 18px; }
+.bx-key { display: block; margin-top: 2px; color: var(--accent-ink); font-size: 11.5px; overflow-wrap: anywhere; }
+
+.bx-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 14px 0 6px; }
+.bx-meta .meta .ic, .bx-actions .meta .ic { width: 13px; height: 13px; }
+.bx .viewers { margin: 6px 0; }
+.bx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 4px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--canvas); }
+.bx-actions .btn.is-warn { border-color: #f0cf96; color: var(--amber); }
+.bx-actions .meta { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.bx-desc { margin: 14px 0 0; color: var(--ink-2); font-size: 13.5px; line-height: 1.55; }
+
+.bx-sec { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
+.bx-sec h3 { display: flex; align-items: center; gap: 8px; margin: 12px 0 8px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.bx-label { display: flex; align-items: center; gap: 6px; margin: 10px 0 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+
+.bx-phase-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); }
+.bx-phase-card + .bx-phase-card { margin-top: 8px; }
+.bx-ph-name { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.bx-goal { margin-top: 4px; color: var(--ink-2); font-size: 13px; }
+.bx-exit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.bx-exit li { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
+.bx-exit .ic { width: 13px; height: 13px; margin-top: 2px; color: var(--faint); flex: none; }
+
+.bx-intents, .bx-reqs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bx-intents li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); }
+.bx-intents a { display: flex; gap: 8px; align-items: flex-start; min-width: 0; color: var(--ink); }
+.bx-intents a:hover { text-decoration: none; }
+.bx-intents a:hover b { text-decoration: underline; }
+.bx-intents a .ic { margin-top: 3px; color: var(--muted); flex: none; }
+.bx-intents b { display: block; font-weight: 500; }
+.bx-intents code { display: block; color: var(--accent-ink); font-size: 11.5px; overflow-wrap: anywhere; }
+.bx-roles { grid-column: 1; display: flex; flex-wrap: wrap; gap: 4px; padding-left: 22px; }
+.bx-roles .muted { font-size: 11.5px; }
+.bx-st { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; gap: 6px; }
+
+.bx-reqs li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); }
+.bx-req-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.bx-req-top button.tag { cursor: pointer; }
+.bx-req-top button.tag:hover { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+.bx-brief { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; }
+.bx-brief .ic { width: 13px; height: 13px; }
+.bx-req-text { margin-top: 6px; color: var(--ink); font-size: 13px; line-height: 1.5; }
+.bx .amb-list li { background: var(--surface); }
+
+/* "Show in brief": the requirement's source span, scrolled clear of the sticky bars */
+mark.req:target { background: var(--accent-soft); border-color: var(--accent); scroll-margin-top: calc(var(--top) + var(--steps) + 32px); }
+
+@media (max-width: 720px) {
+  .bx { padding: 0 14px 128px; }
+  .bx-head { margin: 0 -14px; padding: 14px 12px 10px 14px; }
+  .bx-intents li { grid-template-columns: 1fr; }
+  .bx-st { grid-column: 1; grid-row: auto; }
+  .bx-roles { padding-left: 0; }
+}

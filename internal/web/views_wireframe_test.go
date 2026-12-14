@@ -325,6 +325,10 @@ func TestWireframeStaleAfterLongerPostsCR(t *testing.T) {
 	if !strings.Contains(page, "Regenerate stale screens</button>") {
 		t.Errorf("Ana should see Regenerate stale screens")
 	}
+	// the header button sends its own prompt, not whatever is in the composer
+	if !strings.Contains(page, `, {payload: {prompt: 'Regenerate stale screens'}})">`) {
+		t.Errorf("header Regenerate does not send the literal prompt")
+	}
 	d, _, _ := protoOf(t, page)
 	if f := d.Comps["c_compose_body"].Field; f == nil || f.MaxLength != 1000 {
 		t.Errorf("model max_length after CR: %+v", f)

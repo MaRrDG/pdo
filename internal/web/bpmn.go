@@ -296,6 +296,17 @@ func renderFlowSVG(f *domain.BpmnFlow, s *domain.Snapshot, focus string, tgt fun
 		case "endEvent":
 			fmt.Fprintf(&b, `<circle cx="%.0f" cy="%.0f" r="%d" class="ev-end"/>`, c.x, c.y, evR)
 			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="node-sub" text-anchor="middle">%s</text>`, c.x, c.y+evR+17, e(n.Label))
+		case "intermediateTimer":
+			// BPMN intermediate timer: double ring with a clock face.
+			fmt.Fprintf(&b, `<circle cx="%.0f" cy="%.0f" r="%d" class="ev-timer"/><circle cx="%.0f" cy="%.0f" r="%d" class="ev-timer-inner"/>`, c.x, c.y, evR, c.x, c.y, evR-3)
+			fmt.Fprintf(&b, `<circle cx="%.0f" cy="%.0f" r="8" class="ev-clock"/><path d="M%.0f,%.0f V%.0f L%.0f,%.0f" class="ev-clock-hand"/>`, c.x, c.y, c.x, c.y-5.5, c.y, c.x+3.5, c.y+2.5)
+			if n.Timer != "" {
+				fmt.Fprintf(&b, `<title>Timer: %s</title>`, e(n.Timer))
+			}
+			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="node-sub" text-anchor="middle">%s</text>`, c.x, c.y+evR+16, e(n.Label))
+			if n.Timer != "" {
+				fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="node-timer" text-anchor="middle">%s</text>`, c.x, c.y+evR+29, e(n.Timer))
+			}
 		case "exclusiveGateway", "parallelGateway", "inclusiveGateway", "eventBasedGateway":
 			fmt.Fprintf(&b, `<path d="M%.0f,%.0f L%.0f,%.0f L%.0f,%.0f L%.0f,%.0f Z" class="gw"/>`, c.x, c.y-gwR, c.x+gwR, c.y, c.x, c.y+gwR, c.x-gwR, c.y)
 			switch n.Type {
@@ -447,7 +458,7 @@ func textW(s string, perRune float64) float64 { return float64(len([]rune(s))) *
 
 func halfW(n domain.Node) float64 {
 	switch {
-	case n.Type == "startEvent" || n.Type == "endEvent":
+	case n.Type == "startEvent" || n.Type == "endEvent" || n.Type == "intermediateTimer":
 		return evR
 	case isGateway(n):
 		return gwR
@@ -459,7 +470,7 @@ func halfW(n domain.Node) float64 {
 
 func halfH(n domain.Node) float64 {
 	switch {
-	case n.Type == "startEvent" || n.Type == "endEvent":
+	case n.Type == "startEvent" || n.Type == "endEvent" || n.Type == "intermediateTimer":
 		return evR
 	case isGateway(n):
 		return gwR

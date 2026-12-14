@@ -1010,8 +1010,9 @@ func (a *App) LastExport() *ExportResult {
 	return a.lastExport
 }
 
-// Reset restores the seed state (any signed-in user) and broadcasts.
-// ResetInterval rate-limits Reset globally (any user may reset the demo).
+// Reset restores this project's seed state (any signed-in user) and
+// broadcasts on this project's bus. ResetInterval rate-limits Reset per
+// project (any user may reset the demo).
 const ResetInterval = 10 * time.Second
 
 // ErrRateLimited is returned when an action is attempted too often.
@@ -1024,8 +1025,13 @@ func (a *App) Reset(p policy.Principal) error {
 		wait := ResetInterval - now.Sub(a.lastReset)
 		return fmt.Errorf("%w: the demo was just reset; try again in %ds", ErrRateLimited, int(wait.Seconds())+1)
 	}
+	// Only this project's seed: every project has its own App and store.
+	e, ok := seed.ForSlug(a.st.Project().Slug)
+	if !ok {
+		return fmt.Errorf("%w: no seed for project %q", ErrNotFound, a.st.Project().Slug)
+	}
 	a.lastReset = a.now()
-	a.st.Load(seed.Build())
+	a.st.Load(e.Build())
 	a.markSeed()
 	a.lastExport = nil
 	a.audit(p, "demo.reset", "project", "", "", "")

@@ -24,13 +24,17 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	bus := realtime.NewBus()
-	hub := realtime.NewHub(bus)
 	stop := make(chan struct{})
-	go hub.Run(stop)
-
-	a := app.New(store.NewMemory(seed.Build()), bus)
-	srv := web.New(a, bus, hub, web.Options{StreamDelay: 350 * time.Millisecond, Heartbeat: 15 * time.Second})
+	// One store, app, bus and presence hub per seeded project: writes, change
+	// requests, presence, cursors, limits and Reset never cross projects.
+	var projects []web.Project
+	for _, e := range seed.Projects() {
+		bus := realtime.NewBus()
+		hub := realtime.NewHub(bus)
+		go hub.Run(stop)
+		projects = append(projects, web.Project{App: app.New(store.NewMemory(e.Build()), bus), Bus: bus, Hub: hub})
+	}
+	srv := web.NewMulti(web.Options{StreamDelay: 350 * time.Millisecond, Heartbeat: 15 * time.Second}, projects...)
 	liveCtx, stopLive := context.WithCancel(context.Background())
 	liveDone := make(chan struct{})
 	go func() { srv.Run(liveCtx); close(liveDone) }() // cursor coalescing + simulated teammate
@@ -40,7 +44,7 @@ func main() {
 		// write error / client disconnect and clears its own read deadline).
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 	go func() {
-		log.Printf("PDO Studio demo listening on :%s (HEAD v%d)", port, a.Head().Number)
+		log.Printf("PDO Studio demo listening on :%s (%d projects)", port, len(projects))
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
 		}

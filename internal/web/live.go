@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/starfederation/datastar-go/datastar"
@@ -21,7 +22,6 @@ import (
 	"pdo/internal/domain"
 	"pdo/internal/policy"
 	"pdo/internal/realtime"
-	"pdo/internal/seed"
 )
 
 // ---------------------------------------------------------------- anchors
@@ -60,7 +60,7 @@ func (s *Server) viewAnchors(view string) []string {
 			}
 		}
 	case "intents":
-		posts := sn.BranchByKey("social.posts")
+		posts := sn.BranchByKey(s.demo.IntentsBranch)
 		for _, id := range sn.IDs(domain.TypeIntent) {
 			if it := sn.Intents[id]; posts != nil && sn.IsBranchWithin(it.BranchID, posts.ID) {
 				out = append(out, anchorIntent(it.Key))
@@ -99,16 +99,6 @@ func (s *Server) viewAnchors(view string) []string {
 	return out
 }
 
-var simLines = map[string][]string{
-	"brief":     {"REQ-004 says short posts, keep that in mind", "the hash is still verified, good"},
-	"plan":      {"is Stories really phase 2?", "events is still an open question", "runs could share to the feed"},
-	"intents":   {"checking the error path here", "POST_TOO_LONG goes to the end event", "moderation needs both outcomes"},
-	"wireframe": {"compose needs the counter hint", "what happens when the author is muted?", "feed looks fine on mobile"},
-	"approvals": {"reading the impact now", "this one touches a locked intent"},
-	"export":    {"PKG008 still failing?", "scope is Social only"},
-	"history":   {"v4 came from the CR", "nice, every op reproduces the snapshot"},
-}
-
 // simScript wires the simulated teammate to real anchors and to the view the
 // most recently active real user is on.
 func (s *Server) simScript() realtime.SimScript {
@@ -123,17 +113,20 @@ func (s *Server) simScript() realtime.SimScript {
 			return best.View
 		},
 		Anchors: s.viewAnchors,
-		Lines:   func(view string) []string { return simLines[view] },
+		Lines:   func(view string) []string { return s.demo.SimLines[view] },
 	}
 }
 
-// Run drives the live layers (cursor coalescing, simulated teammate) until
-// ctx is cancelled.
+// Run drives the live layers (cursor coalescing, simulated teammate) of every
+// project until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) {
-	done := make(chan struct{})
-	go func() { s.cur.Run(ctx); close(done) }()
-	s.sim.Run(ctx)
-	<-done
+	var wg sync.WaitGroup
+	for _, ps := range s.list {
+		wg.Add(2)
+		go func() { defer wg.Done(); ps.cur.Run(ctx) }()
+		go func() { defer wg.Done(); ps.sim.Run(ctx) }()
+	}
+	wg.Wait()
 }
 
 // Cursors exposes the cursor hub (tests, main).
@@ -276,11 +269,6 @@ func (t TargetVM) Attrs() template.HTMLAttr {
 
 var stageAgent = map[string]string{policy.StagePlan: "discovery-plan", policy.StageIntents: "intents-bpmn", policy.StageBpmn: "intents-bpmn", policy.StageWireframe: "wireframe"}
 
-var agentPrompt = map[string]string{"discovery-plan": "Propose a plan for event sign-ups (REQ-010).", "intents-bpmn": seed.DemoPrompt, "wireframe": "Regenerate stale screens"}
-
-var agentReason = map[string]string{"intents-bpmn": "Client wants longer posts + one photo (call 12 Dec)", "wireframe": "Regenerate stale screens after CR-0001",
-	"discovery-plan": "Event sign-ups proposal (REQ-010)"}
-
 func stageOf(entityType string) string {
 	switch entityType {
 	case domain.TypeBranch, domain.TypePhase:
@@ -366,7 +354,7 @@ func (s *Server) target(c *pageCtx, entityType, entityID, part, sel, anchor, lab
 		}
 	}
 	agent := stageAgent[t.Stage]
-	t.Prompt = agentPrompt[agent]
+	t.Prompt = s.prompt(agent)
 	if policy.Has(c.p, s.app.Perms(), policy.Propose, t.Stage, domain.Target{Stage: t.Stage, BranchID: branchID, ProjectLevel: branchID == ""}, head) {
 		t.AI = "1"
 	} else {
@@ -463,9 +451,9 @@ func (s *Server) handleAct(w http.ResponseWriter, r *http.Request, u domain.User
 			return
 		}
 		vm := map[string]any{"Res": res, "CRHref": "", "Draft": nil, "Title": "Flag ambiguity", "Target": rt.Key, "Anchor": anchor, "User": u.Name,
-			"OverrideURL": "/p/" + seed.Slug + "/act/flag?" + url.Values{"tab": {r.URL.Query().Get("tab")}}.Encode()}
+			"OverrideURL": "/p/" + s.slug + "/act/flag?" + url.Values{"tab": {r.URL.Query().Get("tab")}}.Encode()}
 		if res.CR != nil {
-			vm["CRHref"] = "/p/" + seed.Slug + "/approvals?cr=" + res.CR.ID + "&focus=" + res.CR.ID
+			vm["CRHref"] = "/p/" + s.slug + "/approvals?cr=" + res.CR.ID + "&focus=" + res.CR.ID
 		}
 		_ = sse.PatchElements(s.renderString("ai-overlay-result", vm))
 		if res.Outcome == "needs_override" {
@@ -478,7 +466,7 @@ func (s *Server) handleAct(w http.ResponseWriter, r *http.Request, u domain.User
 		_ = sendToast(sse, outcomeKind(res.Outcome), res.Message)
 	case "refine", "propose":
 		agent := stageAgent[rt.Stage]
-		instr := agentPrompt[agent]
+		instr := s.prompt(agent)
 		if action == "propose" && strings.TrimSpace(sg.Ask) != "" {
 			instr = sg.Ask
 		}
@@ -554,7 +542,7 @@ func (s *Server) streamAgent(w http.ResponseWriter, r *http.Request, u domain.Us
 	res.Draft = s.draftVM(p, out.Draft)
 	_ = sse.PatchElements(s.renderString("ai-overlay-done", res))
 	if out.Draft != nil {
-		if rsn, ok := agentReason[name]; ok {
+		if rsn := s.reason(name); rsn != "" {
 			b, _ := json.Marshal(map[string]string{"reason": rsn})
 			_ = sse.PatchSignals(b)
 		}
@@ -628,6 +616,97 @@ func impactLines(rep domain.ImpactReport) (flows, screens, phases, errs []string
 var glyphs = strings.NewReplacer("→", "to", "←", "from", "↔", "and", "∅", "none", "▾", "", "⚠", "", "✓", "", "✗", "", "⟨", "", "⟩", "", "⚡", "")
 
 func noGlyph(s string) string { return strings.TrimSpace(glyphs.Replace(s)) }
+
+// ClientContentAttr marks an element whose text is the client's own words
+// (the frozen brief): it is rendered verbatim, so glyph replacement skips it
+// and the emoji scan of rendered pages ignores it. App chrome never uses it.
+const ClientContentAttr = "data-client-content"
+
+// replaceGlyphs applies glyphs to rendered HTML except inside client-content
+// regions.
+func replaceGlyphs(s string) string {
+	rs := clientRegions(s)
+	if len(rs) == 0 {
+		return glyphs.Replace(s)
+	}
+	var b strings.Builder
+	pos := 0
+	for _, r := range rs {
+		b.WriteString(glyphs.Replace(s[pos:r[0]]))
+		b.WriteString(s[r[0]:r[1]])
+		pos = r[1]
+	}
+	b.WriteString(glyphs.Replace(s[pos:]))
+	return b.String()
+}
+
+// clientRegions returns the byte ranges [start, end) of the elements that
+// carry ClientContentAttr in rendered HTML: from the opening tag's '<' to the
+// end of its matching closing tag (same-name nesting counted). Text inside
+// such elements is HTML-escaped (or JSON with < escaped), so a literal '<'
+// there never starts a tag.
+func clientRegions(s string) [][2]int {
+	var out [][2]int
+	pos := 0
+	for pos < len(s) {
+		i := strings.Index(s[pos:], ClientContentAttr)
+		if i < 0 {
+			break
+		}
+		i += pos
+		lt := strings.LastIndexByte(s[:i], '<')
+		if lt < 0 || strings.IndexByte(s[lt:i], '>') >= 0 { // not inside a start tag
+			pos = i + len(ClientContentAttr)
+			continue
+		}
+		name := tagName(s[lt+1:])
+		end := -1
+		if name != "" {
+			end = matchClose(s, lt, name)
+		}
+		if end < 0 {
+			pos = i + len(ClientContentAttr)
+			continue
+		}
+		out = append(out, [2]int{lt, end})
+		pos = end
+	}
+	return out
+}
+
+func tagName(s string) string {
+	n := 0
+	for n < len(s) && (s[n] >= 'a' && s[n] <= 'z' || s[n] >= 'A' && s[n] <= 'Z' || s[n] >= '0' && s[n] <= '9') {
+		n++
+	}
+	return strings.ToLower(s[:n])
+}
+
+// matchClose returns the index just past the closing tag that matches the
+// start tag of name at start, or -1.
+func matchClose(s string, start int, name string) int {
+	open, shut := "<"+name, "</"+name+">"
+	depth, i := 0, start
+	for i < len(s) {
+		c := strings.Index(s[i:], shut)
+		if c < 0 {
+			return -1
+		}
+		if o := strings.Index(s[i:], open); o >= 0 && o < c {
+			if k := i + o + len(open); k < len(s) && (s[k] == ' ' || s[k] == '>' || s[k] == '/' || s[k] == '\t' || s[k] == '\n') {
+				depth++
+			}
+			i += o + len(open)
+			continue
+		}
+		depth--
+		i += c + len(shut)
+		if depth <= 0 {
+			return i
+		}
+	}
+	return -1
+}
 
 // sortedKeys is a small helper for deterministic maps.
 func sortedKeys(m map[string]string) []string {

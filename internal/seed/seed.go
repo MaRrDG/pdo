@@ -1,4 +1,5 @@
-// Package seed builds the "Acme Runners" example (05-e2e-example) through v3.
+// Package seed builds the demo projects through v3: "Acme Runners"
+// (05-e2e-example, this file). projects.go lists them.
 package seed
 
 import (
@@ -43,18 +44,8 @@ func Build() *Data {
 	d := &Data{
 		Project: domain.Project{ID: ProjectID, Slug: Slug, OrgID: "org_studio", Name: "Acme Runners Community App",
 			ClientName: "Acme Runners", Stage: "wireframe", CreatedAt: day(2, 9), CreatedBy: Mario},
-		Users: []domain.User{
-			{ID: Mario, Name: "Mario", Initials: "MA", Title: "Lead", Color: "#7c3aed"},
-			{ID: Ana, Name: "Ana", Initials: "AN", Title: "Product Designer", Color: "#0891b2"},
-			{ID: Radu, Name: "Radu", Initials: "RA", Title: "Business Analyst", Color: "#d97706"},
-			{ID: Client, Name: "Client", Initials: "CL", Title: "Client Viewer", Color: "#64748b"},
-		},
-		Memberships: []policy.Membership{
-			{UserID: Mario, ProjectID: ProjectID, RoleID: "lead", Scope: "project"},
-			{UserID: Ana, ProjectID: ProjectID, RoleID: "designer", Scope: "project"},
-			{UserID: Radu, ProjectID: ProjectID, RoleID: "analyst", Scope: "project"},
-			{UserID: Client, ProjectID: ProjectID, RoleID: "viewer", Scope: "project"},
-		},
+		Users:       users(),
+		Memberships: memberships(ProjectID),
 	}
 	d.Input = domain.InitialInput{ID: "inp_v0", ProjectID: ProjectID, Kind: "baseline", Brief: Brief,
 		Goals: []string{"increase weekly engagement", "keep the community safe"}, GatheredAt: day(2, 10), GatheredBy: Mario}

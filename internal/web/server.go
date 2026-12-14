@@ -53,26 +53,57 @@ type Options struct {
 	MaxTabsPerUser int
 }
 
+// Project wires one project: its App (store, limits, Reset) and its own event
+// bus and presence hub. Nothing is shared between projects except the users.
+type Project struct {
+	App *app.App
+	Bus *realtime.Bus
+	Hub *realtime.Hub
+}
+
+// shared is what every project's Server has in common: templates, options,
+// the one mux and the project registry (display order).
+type shared struct {
+	tmpl   *template.Template
+	opt    Options
+	mux    *http.ServeMux
+	list   []*Server
+	byslug map[string]*Server
+}
+
+// Server serves one project; every /p/{project}/... request is dispatched to
+// that project's Server, whose app, bus, presence hub, cursor layer and
+// simulated teammate belong to that project only.
 type Server struct {
+	*shared
+	slug string
+	demo seed.Demo
 	app  *app.App
 	bus  *realtime.Bus
 	hub  *realtime.Hub
 	cur  *realtime.CursorHub
 	sim  *realtime.Sim
-	tmpl *template.Template
-	opt  Options
-	mux  *http.ServeMux
 
 	layerRenders atomic.Int64 // cursor-layer renders (tests: once per view per tick)
 	simMu        sync.Mutex
-	simLast      time.Time // last simulated-teammate toggle (global rate limit)
+	simLast      time.Time // last simulated-teammate toggle (per-project rate limit)
 }
 
 var views = map[string]bool{"brief": true, "plan": true, "intents": true, "wireframe": true, "approvals": true, "export": true, "history": true}
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+// New serves a single project (tests, simple setups).
 func New(a *app.App, bus *realtime.Bus, hub *realtime.Hub, opt Options) *Server {
+	return NewMulti(opt, Project{App: a, Bus: bus, Hub: hub})
+}
+
+// NewMulti serves N projects keyed by slug, in the given order. It returns
+// the first project's Server; Handler and Run cover every project.
+func NewMulti(opt Options, projects ...Project) *Server {
+	if len(projects) == 0 {
+		panic("web: no project")
+	}
 	if opt.Heartbeat == 0 {
 		opt.Heartbeat = 15 * time.Second
 	}
@@ -88,8 +119,10 @@ func New(a *app.App, bus *realtime.Bus, hub *realtime.Hub, opt Options) *Server 
 		"slot":     slotID,
 		"add":      func(a, b int) int { return a + b },
 		"contains": strings.Contains,
+		// vurl is relative: every page is /p/{project}/{view}, so it resolves
+		// to the current project's validate endpoint.
 		"vurl": func(t, id string) string {
-			return "/p/" + seed.Slug + "/validate?" + url.Values{"type": {t}, "id": {id}}.Encode()
+			return "validate?" + url.Values{"type": {t}, "id": {id}}.Encode()
 		},
 		// cvar sets the per-person colour custom property (seed colours only).
 		"cvar": func(c string) template.CSS {
@@ -136,11 +169,35 @@ func New(a *app.App, bus *realtime.Bus, hub *realtime.Hub, opt Options) *Server 
 		},
 	}
 	t := template.Must(template.New("").Funcs(funcs).ParseFS(templateFS, "templates/*.html"))
-	s := &Server{app: a, bus: bus, hub: hub, cur: realtime.NewCursorHub(), tmpl: t, opt: opt, mux: http.NewServeMux()}
-	s.sim = realtime.NewSim(s.cur, s.simScript())
-	s.routes()
-	return s
+	sh := &shared{tmpl: t, opt: opt, mux: http.NewServeMux(), byslug: map[string]*Server{}}
+	for _, p := range projects {
+		slug := p.App.Project().Slug
+		if _, dup := sh.byslug[slug]; dup || slug == "" {
+			panic("web: duplicate or empty project slug " + slug)
+		}
+		s := &Server{shared: sh, slug: slug, app: p.App, bus: p.Bus, hub: p.Hub, cur: realtime.NewCursorHub()}
+		if e, ok := seed.ForSlug(slug); ok {
+			s.demo = e.Demo
+		}
+		s.sim = realtime.NewSim(s.cur, s.simScript())
+		sh.list = append(sh.list, s)
+		sh.byslug[slug] = s
+	}
+	root := sh.list[0]
+	root.routes()
+	return root
 }
+
+// Project returns the Server of a project (nil if unknown).
+func (s *Server) Project(slug string) *Server { return s.byslug[slug] }
+
+// Slug is this Server's project slug.
+func (s *Server) Slug() string { return s.slug }
+
+// prompt / reason are the demo's pre-filled agent instruction and commit
+// reason for this project.
+func (s *Server) prompt(agent string) string { return s.demo.Prompts[agent] }
+func (s *Server) reason(agent string) string { return s.demo.Reasons[agent] }
 
 // statusLabel is the human copy for a status pill.
 func statusLabel(st any) string {
@@ -174,7 +231,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.currentUser(r); ok {
-			http.Redirect(w, r, "/p/"+seed.Slug+"/brief", http.StatusSeeOther)
+			http.Redirect(w, r, "/projects", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/signin", http.StatusSeeOther)
@@ -182,25 +239,35 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /signin", s.handleSigninPage)
 	s.mux.HandleFunc("POST /signin", s.handleSignin)
 	s.mux.HandleFunc("POST /signout", s.handleSignout)
-	s.mux.HandleFunc("GET /p/{project}/stream", s.withUser(s.handleStream))
-	s.mux.HandleFunc("GET /p/{project}/export/package.json", s.withUser(s.handleDownload))
-	s.mux.HandleFunc("GET /p/{project}/{view}", s.withUser(s.handlePage))
+	s.mux.HandleFunc("GET /projects", s.handleProjects)
+	// Project routes: withUser resolves {project} to that project's Server
+	// and calls the handler on it (method expressions, so every handler body
+	// works on its own project's app, bus and hubs).
+	s.mux.HandleFunc("GET /p/{project}/stream", s.withUser((*Server).handleStream))
+	s.mux.HandleFunc("GET /p/{project}/export/package.json", s.withUser((*Server).handleDownload))
+	s.mux.HandleFunc("GET /p/{project}/plan/panel", s.withUser((*Server).handlePlanPanel))
+	s.mux.HandleFunc("GET /p/{project}/{view}", s.withUser((*Server).handlePage))
 	s.mux.HandleFunc("GET /p/{project}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/p/"+seed.Slug+"/brief", http.StatusSeeOther)
+		ps := s.Project(r.PathValue("project"))
+		if ps == nil {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/p/"+ps.slug+"/brief", http.StatusSeeOther)
 	})
-	s.mux.HandleFunc("POST /p/{project}/presence", s.withUser(s.handlePresence))
-	s.mux.HandleFunc("POST /p/{project}/agent/{agent}", s.withUser(s.handleAgent))
-	s.mux.HandleFunc("POST /p/{project}/drafts/{id}/commit", s.withUser(s.handleCommit))
-	s.mux.HandleFunc("POST /p/{project}/drafts/{id}/discard", s.withUser(s.handleDiscard))
-	s.mux.HandleFunc("POST /p/{project}/crs/{id}/decide", s.withUser(s.handleDecide))
-	s.mux.HandleFunc("POST /p/{project}/crs/{id}/withdraw", s.withUser(s.handleWithdraw))
-	s.mux.HandleFunc("POST /p/{project}/validate", s.withUser(s.handleValidate))
-	s.mux.HandleFunc("POST /p/{project}/export/run", s.withUser(s.handleExport))
-	s.mux.HandleFunc("POST /p/{project}/reset", s.withUser(s.handleReset))
-	s.mux.HandleFunc("POST /p/{project}/cursor", s.withUser(s.handleCursor))
-	s.mux.HandleFunc("POST /p/{project}/chat", s.withUser(s.handleChat))
-	s.mux.HandleFunc("POST /p/{project}/sim", s.withUser(s.handleSim))
-	s.mux.HandleFunc("POST /p/{project}/act/{action}", s.withUser(s.handleAct))
+	s.mux.HandleFunc("POST /p/{project}/presence", s.withUser((*Server).handlePresence))
+	s.mux.HandleFunc("POST /p/{project}/agent/{agent}", s.withUser((*Server).handleAgent))
+	s.mux.HandleFunc("POST /p/{project}/drafts/{id}/commit", s.withUser((*Server).handleCommit))
+	s.mux.HandleFunc("POST /p/{project}/drafts/{id}/discard", s.withUser((*Server).handleDiscard))
+	s.mux.HandleFunc("POST /p/{project}/crs/{id}/decide", s.withUser((*Server).handleDecide))
+	s.mux.HandleFunc("POST /p/{project}/crs/{id}/withdraw", s.withUser((*Server).handleWithdraw))
+	s.mux.HandleFunc("POST /p/{project}/validate", s.withUser((*Server).handleValidate))
+	s.mux.HandleFunc("POST /p/{project}/export/run", s.withUser((*Server).handleExport))
+	s.mux.HandleFunc("POST /p/{project}/reset", s.withUser((*Server).handleReset))
+	s.mux.HandleFunc("POST /p/{project}/cursor", s.withUser((*Server).handleCursor))
+	s.mux.HandleFunc("POST /p/{project}/chat", s.withUser((*Server).handleChat))
+	s.mux.HandleFunc("POST /p/{project}/sim", s.withUser((*Server).handleSim))
+	s.mux.HandleFunc("POST /p/{project}/act/{action}", s.withUser((*Server).handleAct))
 }
 
 func cacheStatic(h http.Handler) http.Handler {
@@ -221,15 +288,17 @@ func (s *Server) currentUser(r *http.Request) (domain.User, bool) {
 	return s.app.User(c.Value)
 }
 
-type userHandler func(w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal)
+// userHandler runs on the Server of the request's project.
+type userHandler func(ps *Server, w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal)
 
 func (s *Server) withUser(h userHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if pr := r.PathValue("project"); pr != "" && pr != seed.Slug {
+		ps := s.Project(r.PathValue("project"))
+		if ps == nil {
 			http.NotFound(w, r)
 			return
 		}
-		u, ok := s.currentUser(r)
+		u, ok := ps.currentUser(r)
 		if !ok {
 			if r.Method == http.MethodGet && r.Header.Get("Datastar-Request") == "" {
 				http.Redirect(w, r, "/signin?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
@@ -245,9 +314,21 @@ func (s *Server) withUser(h userHandler) http.HandlerFunc {
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, MaxBody)
 		}
-		p, _ := s.app.Principal(u.ID)
-		h(w, r, u, p)
+		p, ok := ps.app.Principal(u.ID)
+		if !ok {
+			http.Error(w, "not a member of this project", http.StatusForbidden)
+			return
+		}
+		h(ps, w, r, u, p)
 	}
+}
+
+// safeNext keeps sign-in redirects inside the app.
+func safeNext(next string) string {
+	if strings.HasPrefix(next, "/p/") || next == "/projects" {
+		return next
+	}
+	return ""
 }
 
 func (s *Server) handleSigninPage(w http.ResponseWriter, r *http.Request) {
@@ -255,11 +336,7 @@ func (s *Server) handleSigninPage(w http.ResponseWriter, r *http.Request) {
 	for _, u := range s.app.Users() {
 		users = append(users, UserVM{ID: u.ID, Name: u.Name, Initials: u.Initials, Color: u.Color, Title: u.Title, RoleName: s.app.RoleName(u.ID)})
 	}
-	next := r.URL.Query().Get("next")
-	if !strings.HasPrefix(next, "/p/") {
-		next = ""
-	}
-	s.render(w, "signin", map[string]any{"Users": users, "Next": next, "Project": s.app.Project()})
+	s.render(w, "signin", map[string]any{"Users": users, "Next": safeNext(r.URL.Query().Get("next"))})
 }
 
 func (s *Server) handleSignin(w http.ResponseWriter, r *http.Request) {
@@ -274,9 +351,9 @@ func (s *Server) handleSignin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: u.ID, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600})
-	next := r.FormValue("next")
-	if !strings.HasPrefix(next, "/p/") {
-		next = "/p/" + seed.Slug + "/brief"
+	next := safeNext(r.FormValue("next"))
+	if next == "" {
+		next = "/projects"
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -296,7 +373,7 @@ func (s *Server) render(w http.ResponseWriter, name string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(glyphs.Replace(buf.String())))
+	w.Write([]byte(replaceGlyphs(buf.String())))
 }
 
 // renderString renders a fragment. Backend messages and seed data may carry
@@ -307,7 +384,7 @@ func (s *Server) renderString(name string, data any) string {
 		log.Printf("render %s: %v", name, err)
 		return fmt.Sprintf(`<div id="toast" class="toast err">render error: %s</div>`, template.HTMLEscapeString(err.Error()))
 	}
-	return glyphs.Replace(buf.String())
+	return replaceGlyphs(buf.String())
 }
 
 func newTab() string {
@@ -324,6 +401,46 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request, u domain.Use
 	}
 	pg := s.buildPage(u, view, r.URL.Query(), newTab())
 	s.render(w, "layout", pg)
+}
+
+// ---------------------------------------------------------------- projects
+
+// ProjectVM is one project card (landing page) or switcher entry.
+type ProjectVM struct {
+	Slug, Name, Client, Stage, Href string
+	Head, OpenCRs, Versions         int
+	Current                         bool
+}
+
+// projectVMs summarises every project; current marks the one being viewed.
+func (s *Server) projectVMs(current string) []ProjectVM {
+	var out []ProjectVM
+	for _, ps := range s.list {
+		pr := ps.app.Project()
+		vm := ProjectVM{Slug: ps.slug, Name: pr.Name, Client: pr.ClientName, Stage: pr.Stage, Href: "/p/" + ps.slug + "/brief",
+			Current: ps.slug == current, Versions: len(ps.app.Versions())}
+		if h := ps.app.Head(); h != nil {
+			vm.Head = h.Number
+		}
+		for _, cr := range ps.app.ChangeRequests() {
+			if cr.Status == domain.CRProposed {
+				vm.OpenCRs++
+			}
+		}
+		out = append(out, vm)
+	}
+	return out
+}
+
+// handleProjects: GET /projects, the landing page after sign-in.
+func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.currentUser(r)
+	if !ok {
+		http.Redirect(w, r, "/signin?next=/projects", http.StatusSeeOther)
+		return
+	}
+	me := UserVM{ID: u.ID, Name: u.Name, Initials: u.Initials, Color: u.Color, Title: u.Title, RoleName: s.app.RoleName(u.ID)}
+	s.render(w, "projects", map[string]any{"Me": me, "Projects": s.projectVMs("")})
 }
 
 // fragments renders everything a stream re-sends on an event (never on
@@ -504,7 +621,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request, u domain.U
 	}
 	vm := map[string]any{"Res": res, "CRHref": "", "Draft": nil}
 	if res.CR != nil {
-		vm["CRHref"] = "/p/" + seed.Slug + "/approvals?cr=" + res.CR.ID + "&focus=" + res.CR.ID
+		vm["CRHref"] = "/p/" + s.slug + "/approvals?cr=" + res.CR.ID + "&focus=" + res.CR.ID
 	}
 	if res.Outcome == "denied" {
 		vm["Draft"] = s.draftVM(p, s.app.Draft(r.PathValue("id")))
@@ -603,7 +720,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, u domain
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="acme-v%d.pdo-package.json"`, last.Package.Version.Number))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-v%d.pdo-package.json"`, s.slug, last.Package.Version.Number))
 	w.Header().Set("X-Package-Hash", last.Artifact.Hash)
 	w.Write(last.Artifact.Bytes)
 }

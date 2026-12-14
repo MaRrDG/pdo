@@ -5,8 +5,8 @@
   <header class="export-head">
     <div><h1>Package for HEAD v{{.Head}}</h1><p class="muted">pdo.package/v0.1, scope {{join .Scope ", "}}{{if .Excluded}}. Not exported yet (plan not validated): {{join .Excluded ", "}}{{end}}</p><p class="muted small">{{.Counts}}</p></div>
     <div class="export-actions">
-      {{if .CanExport}}<button class="btn {{if .Passed}}btn-primary{{end}}" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('/p/acme/export/run')">{{template "i" "package"}}Run export</button>{{else}}<span class="muted">{{.WhyNot}}</span>{{end}}
-      {{if .Last}}<a class="btn" href="/p/acme/export/package.json" download>{{template "i" "download"}}Download package JSON</a>{{end}}
+      {{if .CanExport}}<button class="btn {{if .Passed}}btn-primary{{end}}" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('/p/{{$.Project.Slug}}/export/run')">{{template "i" "package"}}Run export</button>{{else}}<span class="muted">{{.WhyNot}}</span>{{end}}
+      {{if .Last}}<a class="btn" href="/p/{{$.Project.Slug}}/export/package.json" download>{{template "i" "download"}}Download package JSON</a>{{end}}
       <button class="btn" type="button" disabled title="The ymirr ingestion contract is not defined yet (assumption A1)">{{template "i" "send"}}Send to ymirr</button>
     </div>
   </header>

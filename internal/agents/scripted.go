@@ -28,7 +28,16 @@ func (a *Discovery) Contract() Contract {
 func (a *Discovery) BuildContext(p policy.Principal, s *domain.Snapshot, r Request) (Context, error) {
 	return a.filter(p, s, r)
 }
-func (a *Discovery) Run(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
+func (a *Discovery) Run(ctx context.Context, p policy.Principal, c Context) (Proposal, error) {
+	switch projectOf(c) {
+	case projectAcme:
+		return a.runAcme(ctx, p, c)
+	}
+	return unscripted(a.Name(), c), nil
+}
+
+// runAcme is the Acme Runners script: a phase for event sign-ups (REQ-010).
+func (a *Discovery) runAcme(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
 	s := c.Snapshot
 	instr := strings.ToLower(c.Req.Instruction)
 	pr := Proposal{Lines: []string{fmt.Sprintf("Running as %s (agent %s): reading the frozen brief and %d accepted requirements.", c.Req.UserName, a.Name(), len(s.Requirements))}}
@@ -82,7 +91,16 @@ func (a *IntentsBPMN) Contract() Contract {
 func (a *IntentsBPMN) BuildContext(p policy.Principal, s *domain.Snapshot, r Request) (Context, error) {
 	return a.filter(p, s, r)
 }
-func (a *IntentsBPMN) Run(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
+func (a *IntentsBPMN) Run(ctx context.Context, p policy.Principal, c Context) (Proposal, error) {
+	switch projectOf(c) {
+	case projectAcme:
+		return a.runAcme(ctx, p, c)
+	}
+	return unscripted(a.Name(), c), nil
+}
+
+// runAcme is the Acme Runners script: longer posts and one photo.
+func (a *IntentsBPMN) runAcme(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
 	s := c.Snapshot
 	instr := strings.ToLower(c.Req.Instruction)
 	branch := "the selected branch"
@@ -157,9 +175,35 @@ func (a *Wireframe) Contract() Contract {
 func (a *Wireframe) BuildContext(p policy.Principal, s *domain.Snapshot, r Request) (Context, error) {
 	return a.filter(p, s, r)
 }
-func (a *Wireframe) Run(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
-	s := c.Snapshot
+func (a *Wireframe) Run(ctx context.Context, p policy.Principal, c Context) (Proposal, error) {
+	switch projectOf(c) {
+	case projectAcme:
+		return a.runAcme(ctx, p, c)
+	}
+	return unscripted(a.Name(), c), nil
+}
+
+// runAcme is the Acme Runners script: regenerate the stale screens only.
+func (a *Wireframe) runAcme(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
 	pr := Proposal{Lines: []string{fmt.Sprintf("Running as %s (agent %s): looking for stale screens.", c.Req.UserName, a.Name())}}
+	a.regenerateStale(c, &pr)
+	if len(pr.Ops) == 0 {
+		pr.Rationale = "Nothing to regenerate."
+		pr.Ambiguities = append(pr.Ambiguities, "No stale screens found. "+politeNote)
+		pr.Lines = append(pr.Lines, "No stale screens found.")
+		return pr, nil
+	}
+	pr.Rationale = "Only stale screens were regenerated from the current intents; no visual design was added."
+	pr.Lines = append(pr.Lines, "Done. The proposal goes into your draft; Commit runs the policy engine.")
+	return pr, nil
+}
+
+// regenerateStale proposes, for every stale screen in the requested branch,
+// the components and hints its called intents now need, then moves the
+// screen (and a stale wireframe) back to accepted. It is project independent:
+// it reads only the intents the screens already call or bind.
+func (a *Wireframe) regenerateStale(c Context, pr *Proposal) {
+	s := c.Snapshot
 	for _, wid := range s.IDs(domain.TypeWireframe) {
 		w := s.Wireframes[wid]
 		if c.Req.BranchID != "" && !s.IsBranchWithin(w.BranchID, c.Req.BranchID) && !s.IsBranchWithin(c.Req.BranchID, w.BranchID) {
@@ -233,15 +277,6 @@ func (a *Wireframe) Run(_ context.Context, p policy.Principal, c Context) (Propo
 			pr.Lines = append(pr.Lines, fmt.Sprintf("Proposed op: transition wireframe %s stale → accepted", w.Key))
 		}
 	}
-	if len(pr.Ops) == 0 {
-		pr.Rationale = "Nothing to regenerate."
-		pr.Ambiguities = append(pr.Ambiguities, "No stale screens found. "+politeNote)
-		pr.Lines = append(pr.Lines, "No stale screens found.")
-		return pr, nil
-	}
-	pr.Rationale = "Only stale screens were regenerated from the current intents; no visual design was added."
-	pr.Lines = append(pr.Lines, "Done. The proposal goes into your draft; Commit runs the policy engine.")
-	return pr, nil
 }
 
 // --------------------------------------------------------------- Governance
@@ -259,15 +294,60 @@ func (a *Governance) Contract() Contract {
 func (a *Governance) BuildContext(p policy.Principal, s *domain.Snapshot, r Request) (Context, error) {
 	return a.filter(p, s, r)
 }
-func (a *Governance) Run(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
+func (a *Governance) Run(ctx context.Context, p policy.Principal, c Context) (Proposal, error) {
+	switch projectOf(c) {
+	case projectAcme:
+		return a.runAcme(ctx, p, c)
+	}
+	return a.explain(c, explainHooks{trace: intentTrace}), nil
+}
+
+// runAcme explains an Acme Runners change request (REQ-004 "short text posts").
+func (a *Governance) runAcme(_ context.Context, p policy.Principal, c Context) (Proposal, error) {
+	risks := func(s *domain.Snapshot, cr *domain.ChangeRequest) []string {
+		maxUp, addsFile := false, false
+		reqs := map[string]bool{}
+		for _, op := range cr.ChangeSet.Ops {
+			if op.Derived {
+				continue
+			}
+			if strings.HasSuffix(op.Path, "/max_length") {
+				var before, after float64
+				_ = json.Unmarshal(op.Before, &before)
+				_ = json.Unmarshal(op.After, &after)
+				maxUp = after > before
+			}
+			if op.Kind == domain.OpAdd && strings.Contains(string(op.After), `"type":"file"`) {
+				addsFile = true
+			}
+			for _, r := range intentTrace(s, op) {
+				reqs[r] = true
+			}
+		}
+		if reqs["req_004"] && (maxUp || addsFile) {
+			return []string{"1000 chars + photo stretches 'short text posts' (REQ-004). Confirm with the client and consider recording an addendum to v0."}
+		}
+		return nil
+	}
+	return a.explain(c, explainHooks{risks: risks, trace: intentTrace}), nil
+}
+
+// explainHooks are the project-specific parts of a governance explanation.
+type explainHooks struct {
+	risks func(*domain.Snapshot, *domain.ChangeRequest) []string // notes after the stale-screen notes
+	trace func(*domain.Snapshot, domain.Op) []string             // requirement ids an op traces to
+}
+
+// explain builds the approval notes from code-computed facts only: the
+// changeset, the policy reasons and the impact report.
+func (a *Governance) explain(c Context, h explainHooks) Proposal {
 	cr := c.Req.CR
 	if cr == nil {
-		return Proposal{Rationale: "no change request given"}, nil
+		return Proposal{Rationale: "no change request given"}
 	}
 	s := c.Snapshot
 	n := &domain.ApprovalNotes{SuggestedReviewers: c.Req.Approvers}
 	var parts []string
-	maxUp, addsFile := false, false
 	reqs := map[string]bool{}
 	for _, op := range cr.ChangeSet.Ops {
 		if op.Derived {
@@ -275,19 +355,8 @@ func (a *Governance) Run(_ context.Context, p policy.Principal, c Context) (Prop
 		}
 		key := s.EntityKey(op.EntityType, op.EntityID)
 		parts = append(parts, fmt.Sprintf("%s %s %s", op.Kind, key, op.Path))
-		if strings.HasSuffix(op.Path, "/max_length") {
-			var before, after float64
-			_ = json.Unmarshal(op.Before, &before)
-			_ = json.Unmarshal(op.After, &after)
-			maxUp = after > before
-		}
-		if op.Kind == domain.OpAdd && strings.Contains(string(op.After), `"type":"file"`) {
-			addsFile = true
-		}
-		if it, ok := s.Intents[op.EntityID]; ok {
-			for _, r := range it.Trace.RequirementIDs {
-				reqs[r] = true
-			}
+		for _, r := range h.trace(s, op) {
+			reqs[r] = true
 		}
 	}
 	via := ""
@@ -298,13 +367,14 @@ func (a *Governance) Run(_ context.Context, p policy.Principal, c Context) (Prop
 	for _, r := range cr.BlockedBy {
 		n.WhyBlocked = append(n.WhyBlocked, fmt.Sprintf("%s — %s: %s", r.Code, r.Target, r.Detail))
 	}
+	risks := h.risks
 	for _, si := range cr.Impact.Screens {
 		if si.Stale {
 			n.RiskNotes = append(n.RiskNotes, fmt.Sprintf("Screen %q will be marked stale and needs regeneration.", si.ScreenName))
 		}
 	}
-	if reqs["req_004"] && (maxUp || addsFile) {
-		n.RiskNotes = append(n.RiskNotes, "1000 chars + photo stretches 'short text posts' (REQ-004). Confirm with the client and consider recording an addendum to v0.")
+	if risks != nil {
+		n.RiskNotes = append(n.RiskNotes, risks(s, cr)...)
 	}
 	var keys []string
 	for r := range reqs {
@@ -313,7 +383,15 @@ func (a *Governance) Run(_ context.Context, p policy.Principal, c Context) (Prop
 	sort.Strings(keys)
 	n.TraceExplanation = "Traces to " + reqLabel(s, keys) + "."
 	return Proposal{Approval: n, Rationale: "explanation only; the decision is computed by the policy engine",
-		Lines: []string{"Explained " + cr.ID + " from code-computed facts."}}, nil
+		Lines: []string{"Explained " + cr.ID + " from code-computed facts."}}
+}
+
+// intentTrace is the requirement trace of the intent an op touches (if any).
+func intentTrace(s *domain.Snapshot, op domain.Op) []string {
+	if it, ok := s.Intents[op.EntityID]; ok {
+		return it.Trace.RequirementIDs
+	}
+	return nil
 }
 
 // ------------------------------------------------------------------- Export

@@ -15,7 +15,6 @@ import (
 	"pdo/internal/export"
 	"pdo/internal/policy"
 	"pdo/internal/realtime"
-	"pdo/internal/seed"
 )
 
 // ---------------------------------------------------------------- view models
@@ -71,6 +70,7 @@ type Page struct {
 	Signals     string
 	Palette     []CmdGroupVM
 	SimOn       bool
+	Projects    []ProjectVM // switcher
 	TraceJSON   template.JS
 
 	Brief     *BriefVM
@@ -143,7 +143,7 @@ func (s *Server) hrefFor(view string, q url.Values, extra map[string]string) str
 			nq.Set(k, v)
 		}
 	}
-	u := "/p/" + seed.Slug + "/" + view
+	u := "/p/" + s.slug + "/" + view
 	if enc := nq.Encode(); enc != "" {
 		u += "?" + enc
 	}
@@ -185,11 +185,11 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 			sq.Set(k, q.Get(k))
 		}
 	}
-	pg.StreamURL = "/p/" + seed.Slug + "/stream?" + sq.Encode()
+	pg.StreamURL = "/p/" + s.slug + "/stream?" + sq.Encode()
 	pq := url.Values{"tab": {tab}, "view": {view}, "branch": {q.Get("branch")}}
-	pg.PresenceURL = "/p/" + seed.Slug + "/presence?" + pq.Encode()
+	pg.PresenceURL = "/p/" + s.slug + "/presence?" + pq.Encode()
 	pq.Set("typing", "1")
-	pg.TypingURL = "/p/" + seed.Slug + "/presence?" + pq.Encode()
+	pg.TypingURL = "/p/" + s.slug + "/presence?" + pq.Encode()
 
 	// Version menu and palette: the latest MenuVersions (plus the one being
 	// viewed); the full list is on History, paginated. Renders stay bounded
@@ -247,13 +247,14 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 	if !pg.ReadOnly {
 		switch view {
 		case "plan":
-			pg.Agent = s.agentVM(c, "discovery-plan", agentPrompt["discovery-plan"], "")
+			pg.Agent = s.agentVM(c, "discovery-plan", s.prompt("discovery-plan"), "")
 		case "intents":
-			pg.Agent = s.agentVM(c, "intents-bpmn", seed.DemoPrompt, pg.BranchKey)
+			pg.Agent = s.agentVM(c, "intents-bpmn", s.prompt("intents-bpmn"), pg.BranchKey)
 		case "wireframe":
-			pg.Agent = s.agentVM(c, "wireframe", agentPrompt["wireframe"], pg.BranchKey)
+			pg.Agent = s.agentVM(c, "wireframe", s.prompt("wireframe"), pg.BranchKey)
 		}
 	}
+	pg.Projects = s.projectVMs(s.slug)
 	pg.Palette = s.paletteVM(c, pg)
 	pg.TraceJSON = s.traceJSON()
 	sig := map[string]any{"sel": c.focus, "req": "", "comment": "", "tgt": "", "anc": "", "flag": "", "ask": "", "ovr": ""}
@@ -403,10 +404,10 @@ func (s *Server) traceJSON() template.JS {
 		for to < len(in.Brief) && to > b && (in.Brief[to]&0xC0) == 0x80 {
 			to++
 		}
-		out[r.Key] = traceItem{Key: r.Key, Kind: r.Kind, Text: r.Text, Before: in.Brief[from:a], Quote: in.Brief[a:b], After: in.Brief[b:to]}
+		out[r.Key] = traceItem{Key: r.Key, Kind: r.Kind, Text: noGlyph(r.Text), Before: in.Brief[from:a], Quote: in.Brief[a:b], After: in.Brief[b:to]}
 	}
 	bs, _ := json.Marshal(out) // json escapes <, >, & so this is safe inside <script>
-	return template.JS(glyphs.Replace(string(bs)))
+	return template.JS(bs)     // the brief cuts are client content, kept verbatim
 }
 
 // ---------------------------------------------------------------- brief
@@ -626,11 +627,11 @@ func (s *Server) approvalsVM(c *pageCtx) *ApprovalsVM {
 		}
 		d.CanWithdraw = cr.RequestedBy == c.user.ID
 	}
-	d.DecideURL = "/p/" + seed.Slug + "/crs/" + cr.ID + "/decide"
+	d.DecideURL = "/p/" + s.slug + "/crs/" + cr.ID + "/decide"
 	// base = the CR base version this page showed; the server refuses a mismatch.
 	d.ApproveURL = d.DecideURL + "?" + url.Values{"d": {"approve"}, "base": {strconv.Itoa(cr.BaseNumber)}}.Encode()
 	d.RejectURL = d.DecideURL + "?" + url.Values{"d": {"reject"}, "base": {strconv.Itoa(cr.BaseNumber)}}.Encode()
-	d.WithdrawURL = "/p/" + seed.Slug + "/crs/" + cr.ID + "/withdraw"
+	d.WithdrawURL = "/p/" + s.slug + "/crs/" + cr.ID + "/withdraw"
 	vm.Selected = d
 	return vm
 }
@@ -808,8 +809,8 @@ func (s *Server) agentVM(c *pageCtx, name, prompt, branch string) *AgentVM {
 	if branch != "" {
 		q.Set("branch", branch)
 	}
-	vm := &AgentVM{Name: name, Title: ct.Title, Role: ct.Role, Stage: ct.Stage, Prompt: prompt, Reason: agentReason[name], Must: ct.Must, MustNot: ct.MustNot,
-		Permissions: ct.Permissions, RunURL: "/p/" + seed.Slug + "/agent/" + name + "?" + q.Encode(), Branch: branch}
+	vm := &AgentVM{Name: name, Title: ct.Title, Role: ct.Role, Stage: ct.Stage, Prompt: prompt, Reason: s.reason(name), Must: ct.Must, MustNot: ct.MustNot,
+		Permissions: ct.Permissions, RunURL: "/p/" + s.slug + "/agent/" + name + "?" + q.Encode(), Branch: branch}
 	bid := ""
 	if b := c.head.Snapshot.BranchByKey(branch); b != nil {
 		bid = b.ID
@@ -830,7 +831,7 @@ func (s *Server) draftVM(p policy.Principal, d *domain.Draft) *DraftVM {
 	decs := s.app.DraftDecisions(p, d)
 	comb := policy.Combine(decs)
 	vm := &DraftVM{ID: d.ID, Rationale: d.Rationale, Ambiguities: d.Ambiguities, Source: d.Source, Rows: diffRows(head.Snapshot, d.Ops, decs),
-		CommitURL: "/p/" + seed.Slug + "/drafts/" + d.ID + "/commit", DiscardURL: "/p/" + seed.Slug + "/drafts/" + d.ID + "/discard",
+		CommitURL: "/p/" + s.slug + "/drafts/" + d.ID + "/commit", DiscardURL: "/p/" + s.slug + "/drafts/" + d.ID + "/discard",
 		Action: commitAction(decs, head.Number)}
 	switch comb.Effect {
 	case policy.Allow:
@@ -919,10 +920,13 @@ func (s *Server) paletteVM(c *pageCtx, pg *Page) []CmdGroupVM {
 		CmdVM{Label: "Flag an ambiguity on the selection", Icon: "flag", Kind: "js", JS: "flag", Keywords: "question"},
 		CmdVM{Label: "Trace the selection to v0", Icon: "quote", Kind: "js", JS: "trace", Keywords: "requirement brief"})
 	for _, a := range []struct{ name, label, stage, branch, view string }{
-		{"discovery-plan", "Propose event sign-ups plan", policy.StagePlan, "", "plan"},
-		{"intents-bpmn", "Ask for longer posts and a photo", policy.StageIntents, "social.posts", "intents"},
-		{"wireframe", "Regenerate stale screens", policy.StageWireframe, "social.posts", "wireframe"},
+		{"discovery-plan", s.demo.Labels["discovery-plan"], policy.StagePlan, "", "plan"},
+		{"intents-bpmn", s.demo.Labels["intents-bpmn"], policy.StageIntents, s.demo.IntentsBranch, "intents"},
+		{"wireframe", s.demo.Labels["wireframe"], policy.StageWireframe, s.demo.IntentsBranch, "wireframe"},
 	} {
+		if a.label == "" {
+			continue
+		}
 		bid := ""
 		if b := sn.BranchByKey(a.branch); b != nil {
 			bid = b.ID
@@ -932,7 +936,7 @@ func (s *Server) paletteVM(c *pageCtx, pg *Page) []CmdGroupVM {
 		if a.branch != "" {
 			q.Set("branch", a.branch)
 		}
-		cmd.URL = "/p/" + seed.Slug + "/agent/" + a.name + "?" + q.Encode()
+		cmd.URL = "/p/" + s.slug + "/agent/" + a.name + "?" + q.Encode()
 		if c.view != a.view {
 			cmd.Kind, cmd.Href, cmd.Hint = "link", s.hrefFor(a.view, url.Values{}, nil), "Opens "+viewTitles[a.view]+" first"
 		}
@@ -951,11 +955,11 @@ func (s *Server) paletteVM(c *pageCtx, pg *Page) []CmdGroupVM {
 		// Opens the approval detail (diff, impact, decide there); the palette
 		// never approves blind.
 		cmd := CmdVM{Label: "Open " + cr.ID, Hint: noGlyph(cr.Reason), Icon: "git-pull-request", Kind: "link", Keywords: "approve review cr change request",
-			Href: "/p/" + seed.Slug + "/approvals?" + url.Values{"cr": {cr.ID}, "focus": {cr.ID}}.Encode()}
+			Href: "/p/" + s.slug + "/approvals?" + url.Values{"cr": {cr.ID}, "focus": {cr.ID}}.Encode()}
 		act.Cmds = append(act.Cmds, cmd)
 	}
 	exp := s.app.Decide(c.p, domain.Op{Kind: domain.OpExport, EntityType: domain.TypeProject, EntityID: s.app.Project().ID})
-	run := CmdVM{Label: "Run export", Icon: "package", Kind: "post", URL: "/p/" + seed.Slug + "/export/run", Keywords: "package"}
+	run := CmdVM{Label: "Run export", Icon: "package", Kind: "post", URL: "/p/" + s.slug + "/export/run", Keywords: "package"}
 	if exp.Effect != policy.Allow {
 		run.Disabled, run.Why = true, humanReason(exp.Reasons)
 	} else if pkg := s.app.PreviewExport(); !pkg.Checks.Passed {
@@ -968,19 +972,19 @@ func (s *Server) paletteVM(c *pageCtx, pg *Page) []CmdGroupVM {
 		run.Disabled, run.Why = true, "Blocking checks fail: "+strings.Join(fails, ", ")
 	}
 	act.Cmds = append(act.Cmds, run)
-	dl := CmdVM{Label: "Download package JSON", Icon: "download", Kind: "link", Href: "/p/" + seed.Slug + "/export/package.json", Keywords: "export"}
+	dl := CmdVM{Label: "Download package JSON", Icon: "download", Kind: "link", Href: "/p/" + s.slug + "/export/package.json", Keywords: "export"}
 	if !policy.Has(c.p, perms, policy.Read, policy.StageExport, domain.Target{Stage: policy.StageExport, ProjectLevel: true}, sn) {
 		dl.Disabled, dl.Why = true, "Your role cannot read exports"
 	} else if s.app.LastExport() == nil {
 		dl.Disabled, dl.Why = true, "Run the export for HEAD first"
 	}
 	act.Cmds = append(act.Cmds, dl)
-	simLabel, simURL := "Turn on the simulated teammate", "/p/"+seed.Slug+"/sim?on=1"
+	simLabel, simURL := "Turn on the simulated teammate", "/p/"+s.slug+"/sim?on=1"
 	if pg.SimOn {
-		simLabel, simURL = "Turn off the simulated teammate", "/p/"+seed.Slug+"/sim?on=0"
+		simLabel, simURL = "Turn off the simulated teammate", "/p/"+s.slug+"/sim?on=0"
 	}
 	act.Cmds = append(act.Cmds, CmdVM{Label: simLabel, Hint: "Radu (sim) moves a cursor; display only", Icon: "mouse-pointer-2", Kind: "post", URL: simURL, Keywords: "bot sim teammate"})
-	act.Cmds = append(act.Cmds, CmdVM{Label: "Reset demo", Hint: "Restores v3 for everyone", Icon: "rotate-ccw", Kind: "post", URL: "/p/" + seed.Slug + "/reset",
+	act.Cmds = append(act.Cmds, CmdVM{Label: "Reset demo", Hint: "Restores v3 for everyone", Icon: "rotate-ccw", Kind: "post", URL: "/p/" + s.slug + "/reset",
 		Confirm: "Reset the demo to the seed state (v3) for everyone?", Keywords: "seed"})
 	groups = append(groups, act)
 

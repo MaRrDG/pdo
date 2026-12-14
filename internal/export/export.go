@@ -110,6 +110,7 @@ type PkgNode struct {
 	Intent     string `json:"intent,omitempty"`
 	ErrorCode  string `json:"error_code,omitempty"`
 	AttachedTo string `json:"attached_to,omitempty"`
+	Timer      string `json:"timer,omitempty"`
 }
 
 type PkgFlow struct {
@@ -369,7 +370,7 @@ func BuildPackage(in Input) DraftPackage {
 			pf.Lanes = append(pf.Lanes, PkgLane{ID: l.ID, Name: l.Name, ActorRole: roleKeys(s, []string{l.ActorRoleID})[0]})
 		}
 		for _, n := range f.Nodes {
-			pn := PkgNode{ID: n.ID, Type: n.Type, Label: n.Label, Lane: n.LaneID, ErrorCode: n.ErrorCode, AttachedTo: n.AttachedTo}
+			pn := PkgNode{ID: n.ID, Type: n.Type, Label: n.Label, Lane: n.LaneID, ErrorCode: n.ErrorCode, AttachedTo: n.AttachedTo, Timer: n.Timer}
 			if n.IntentID != "" {
 				pn.Intent = intentKey(s, n.IntentID)
 			}

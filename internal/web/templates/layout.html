@@ -9,13 +9,15 @@
 <link rel="stylesheet" href="{{asset "plan.css"}}">
 <link rel="stylesheet" href="{{asset "canvas.css"}}">
 <link rel="stylesheet" href="{{asset "wireframe.css"}}">
+<link rel="stylesheet" href="{{asset "branch-panel.css"}}">
 <script type="module" src="{{asset "datastar.js"}}"></script>
 <script type="module" src="{{asset "live.js"}}"></script>
 <script type="module" src="{{asset "canvas.js"}}"></script>
 <script type="module" src="{{asset "proto.js"}}"></script>
+<script type="module" src="{{asset "branch-panel.js"}}"></script>
 </head>
 <body class="v-{{.View}}" data-signals="{{.Signals}}" data-me="{{.Me.ID}}" data-tab="{{.Tab}}" data-view="{{.View}}"
-  data-presence-url="{{.PresenceURL}}" data-cursor-url="/p/acme/cursor?tab={{.Tab}}" data-chat-url="/p/acme/chat?tab={{.Tab}}">
+  data-presence-url="{{.PresenceURL}}" data-cursor-url="/p/{{.Project.Slug}}/cursor?tab={{.Tab}}" data-chat-url="/p/{{.Project.Slug}}/chat?tab={{.Tab}}">
 {{template "sprite"}}
 <div id="sse" hidden data-init="@get({{jsstr .StreamURL}}, {openWhenHidden: true, retry: 'always', retryMaxCount: 1000})"></div>
 <div class="sr-only" aria-hidden="true">
@@ -32,22 +34,30 @@
   {{if .Agent}}{{template "composer" .}}{{end}}
 </div>
 {{template "ai-overlay" .}}
+{{if .Plan}}{{template "plan-panel" .}}{{end}}
 {{template "toolbar" .}}
 {{template "palette" .}}
 <div id="trace-pop" class="trace-pop" hidden role="dialog" aria-label="Trace to v0"></div>
 <div id="chat-box" class="chat-box" hidden style="{{cvar .Me.Color}}"><b>{{.Me.Initials}}</b><input id="chat-input" maxlength="140" placeholder="Say something, Enter to send" autocomplete="off" aria-label="Quick chat message"></div>
 <div id="cursor-layer" class="cursor-layer" aria-hidden="true"></div>
 <div id="toast"></div>
-<script id="trace-data" type="application/json">{{.TraceJSON}}</script>
+<script id="trace-data" type="application/json" data-client-content>{{.TraceJSON}}</script>
 </body>
 </html>{{end}}
 
 {{define "logo"}}<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="11" height="11" rx="3"/><rect x="10" y="10" width="11" height="11" rx="3"/></svg>{{end}}
 
 {{define "topbar"}}<header id="topbar" class="topbar">
-  <a class="brand" href="/p/acme/brief" aria-label="PDO Studio">{{template "logo"}}<span class="brand-name">PDO Studio</span></a>
+  <a class="brand" href="/projects" aria-label="PDO Studio">{{template "logo"}}<span class="brand-name">PDO Studio</span></a>
   <span class="crumb-sep" aria-hidden="true"></span>
-  <span class="project"><b>{{.Project.Name}}</b><span class="muted">{{.Project.ClientName}}</span></span>
+  <div class="menu proj-menu">
+    <button class="menu-btn project" type="button" aria-haspopup="true" aria-label="Switch project, current {{.Project.Name}}"><b>{{.Project.Name}}</b><span class="muted">{{.Project.ClientName}}</span>{{template "i" "chevron-down"}}</button>
+    <div class="menu-list" role="menu">
+      <div class="menu-head">Projects</div>
+      {{range .Projects}}<a class="menu-item {{if .Current}}current{{end}}" role="menuitem" href="{{.Href}}">{{template "i" "folder"}}<span class="proj-item"><b>{{.Name}}</b><small>{{.Client}}</small></span><span class="menu-meta">v{{.Head}}{{if .OpenCRs}}, {{.OpenCRs}} open CR{{if gt .OpenCRs 1}}s{{end}}{{end}}</span></a>{{end}}
+      <a class="menu-item" role="menuitem" href="/projects">{{template "i" "layout-grid"}}All projects</a>
+    </div>
+  </div>
   <div class="menu ver-menu">
     <button class="menu-btn {{if .ReadOnly}}ro{{end}}" type="button" aria-haspopup="true">{{template "i" "history"}}<b>v{{.ViewNum}}</b>{{if .ReadOnly}}<span class="pill pill-amber">read-only</span>{{else}}<span class="pill pill-muted">HEAD</span>{{end}}{{template "i" "chevron-down"}}</button>
     <div class="menu-list" role="menu">
@@ -92,7 +102,7 @@
 {{define "toolbar"}}<div id="sel-toolbar" class="seltool" role="toolbar" aria-label="Selection actions" hidden>
   <div class="seltool-head"><span class="seltool-kind"></span><code class="seltool-label"></code><button class="icon-btn" type="button" data-tb-close aria-label="Clear selection">{{template "i" "x"}}</button></div>
   <div class="seltool-row">
-    <button class="tb" type="button" data-tb="refine" data-on:click="@post('/p/acme/act/refine?tab={{.Tab}}')">{{template "i" "sparkles"}}<span>Ask AI to refine</span></button>
+    <button class="tb" type="button" data-tb="refine" data-on:click="@post('/p/{{.Project.Slug}}/act/refine?tab={{.Tab}}')">{{template "i" "sparkles"}}<span>Ask AI to refine</span></button>
     <button class="tb" type="button" data-tb="flag">{{template "i" "flag"}}<span>Flag ambiguity</span></button>
     <button class="tb" type="button" data-tb="propose">{{template "i" "pencil"}}<span>Propose change</span></button>
     <button class="tb" type="button" data-tb="trace">{{template "i" "quote"}}<span>Trace to v0</span></button>
@@ -100,11 +110,11 @@
   <div class="seltool-why" hidden></div>
   <div class="seltool-pane" data-pane="flag" hidden>
     <input data-bind:flag maxlength="280" placeholder="What is unclear here?" aria-label="Ambiguity">
-    <button class="btn btn-sm" type="button" data-tb-submit="flag" data-on:click="@post('/p/acme/act/flag?tab={{.Tab}}')">{{template "i" "flag"}}Flag</button>
+    <button class="btn btn-sm" type="button" data-tb-submit="flag" data-on:click="@post('/p/{{.Project.Slug}}/act/flag?tab={{.Tab}}')">{{template "i" "flag"}}Flag</button>
   </div>
   <div class="seltool-pane" data-pane="propose" hidden>
     <textarea data-bind:ask rows="2" aria-label="What should change"></textarea>
-    <button class="btn btn-sm btn-ai" type="button" data-tb-submit="propose" data-on:click="@post('/p/acme/act/propose?tab={{.Tab}}')">{{template "i" "sparkles"}}Propose</button>
+    <button class="btn btn-sm btn-ai" type="button" data-tb-submit="propose" data-on:click="@post('/p/{{.Project.Slug}}/act/propose?tab={{.Tab}}')">{{template "i" "sparkles"}}Propose</button>
   </div>
 </div>{{end}}
 
@@ -132,11 +142,39 @@
 <div class="signin">
   <div class="brand big">{{template "logo"}}<span>PDO Studio</span></div>
   <h1>Who are you today?</h1>
-  <p class="muted">{{.Project.Name}} proof of concept. There is no real sign-in: pick a person and the server resolves their permissions from that identity.</p>
+  <p class="muted">PDO Studio proof of concept. There is no real sign-in: pick a person and the server resolves their permissions from that identity.</p>
   <div class="signin-grid">
   {{range .Users}}<form method="post" action="/signin"><input type="hidden" name="user" value="{{.ID}}"><input type="hidden" name="next" value="{{$.Next}}">
     <button class="signin-card" type="submit" style="{{cvar .Color}}"><span class="avatar lg" style="{{bg .Color}}">{{.Initials}}</span><span><b>{{.Name}}</b><span class="muted">{{.RoleName}}</span></span></button></form>{{end}}
   </div>
   <p class="muted small">Open a second browser or a private window and sign in as someone else to see live cursors, selections and quick chat.</p>
 </div>
+</body></html>{{end}}
+
+{{define "projects"}}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Projects - PDO Studio</title><link rel="stylesheet" href="{{asset "base.css"}}"></head>
+<body class="projects-body">
+{{template "sprite"}}
+<header class="topbar projects-top">
+  <a class="brand" href="/projects" aria-label="PDO Studio">{{template "logo"}}<span class="brand-name">PDO Studio</span></a>
+  <div class="spacer"></div>
+  <span class="me-chip"><span class="avatar" style="{{bg .Me.Color}}">{{.Me.Initials}}</span><span class="me-name">{{.Me.Name}}<small>{{.Me.RoleName}}</small></span></span>
+  <form method="post" action="/signout"><button class="btn btn-sm" type="submit">{{template "i" "log-out"}}Sign out</button></form>
+</header>
+<main class="projects">
+  <h1>Projects</h1>
+  <p class="muted">Each project has its own frozen brief, plan, versions, change requests and live room.</p>
+  <div class="project-grid">
+  {{range .Projects}}<a class="project-card" href="{{.Href}}" data-project="{{.Slug}}">
+    <span class="pc-head">{{template "i" "building-2"}}<b>{{.Name}}</b></span>
+    <span class="muted">{{.Client}}</span>
+    <span class="pc-stats">
+      <span class="pc-stat"><small>HEAD</small><b>v{{.Head}}</b></span>
+      <span class="pc-stat"><small>Open change requests</small><b>{{.OpenCRs}}</b></span>
+      <span class="pc-stat"><small>Stage</small><b>{{.Stage}}</b></span>
+    </span>
+    <span class="pc-open">Open brief{{template "i" "arrow-right"}}</span>
+  </a>{{end}}
+  </div>
+</main>
 </body></html>{{end}}

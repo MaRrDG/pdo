@@ -92,21 +92,39 @@ function bind(c) {
     const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY; // lines -> px
     zoomAt(c, Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
   }, { passive: false });
+  // A drag pans; it must never start a native text selection over the SVG
+  // labels (node, gateway and edge labels, intent keys). Three layers:
+  // user-select:none on the canvas (canvas.css), no default action on a
+  // primary pointerdown, and selectstart cancelled. Cancelling pointerdown
+  // also drops the compatibility mousedown, so focus moves by hand: a press
+  // on a node focuses the node, elsewhere the canvas (keys keep working).
   let drag = null;
+  c.addEventListener('selectstart', (e) => e.preventDefault());
   c.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    const f = e.target.closest?.('[tabindex]');
+    const to = f && c.contains(f) ? f : c;
+    if (document.activeElement !== to) to.focus({ preventScroll: true });
     const st = views.get(c.id) || { x: 0, y: 0, k: 1 };
     drag = { sx: e.clientX, sy: e.clientY, x: st.x, y: st.y, moved: false, id: e.pointerId };
   });
   c.addEventListener('pointermove', (e) => {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    if (!drag.moved) { drag.moved = true; c.classList.add('panning'); c.setPointerCapture(drag.id); }
+    if (!drag.moved) {
+      drag.moved = true;
+      c.classList.add('panning');
+      c.setPointerCapture(drag.id);
+      const s = window.getSelection?.();
+      if (s && s.rangeCount && !s.isCollapsed) s.removeAllRanges(); // a pan is not a text selection
+    }
     const st = views.get(c.id) || { k: 1 };
     set(c, { k: st.k, x: drag.x + dx, y: drag.y + dy, auto: false });
   });
-  const end = () => {
+  const end = (e) => {
+    if (drag && e.pointerId !== drag.id) return;
     if (drag && drag.moved) PDO.suppressClick(); // a pan is not a selection
     drag = null;
     c.classList.remove('panning');

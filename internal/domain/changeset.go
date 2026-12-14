@@ -680,14 +680,25 @@ func diffValue(cs *ChangeSet, t, id, path string, a, b any) {
 
 // ---- display helpers ----
 
-// Short renders a raw JSON value compactly for diff views.
+// Short renders a raw JSON value compactly for diff views. It is display
+// text, not JSON for a script: <, > and & stay literal ("list<User>"),
+// never json.Marshal's unicode escapes; html/template escapes them at render.
+// Long values are cut on a rune boundary.
 func Short(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "∅"
 	}
-	s := canonRaw(raw)
-	if len(s) > 140 {
-		s = s[:137] + "…"
+	s := string(raw)
+	if v, err := decode(raw); err == nil {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(v) == nil {
+			s = strings.TrimSuffix(b.String(), "\n")
+		}
+	}
+	if r := []rune(s); len(r) > 140 {
+		s = string(r[:137]) + "…"
 	}
 	return s
 }

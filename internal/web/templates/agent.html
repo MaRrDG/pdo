@@ -18,7 +18,7 @@
 {{define "ai-overlay-done"}}<div id="ai-overlay" class="aio" data-at="{{.Anchor}}" role="region" aria-label="AI proposal">
   {{template "aio-head" (dict "Title" .Title "User" .User "Agent" .Agent "Live" false)}}
   <div id="agent-output" class="aio-body">
-    <ol id="agent-log" class="aio-log done">{{range .Lines}}<li>{{.}}</li>{{end}}</ol>
+    <details class="aio-steps"{{if or .Denied (not .Draft)}} open{{end}}><summary>{{len .Lines}} agent {{plural (len .Lines) "step" "steps"}}</summary><ol id="agent-log" class="aio-log done">{{range .Lines}}<li>{{.}}</li>{{end}}</ol></details>
     {{if .Denied}}<div class="deny-box">{{template "i" "lock"}}<div><b>No permission to propose.</b> {{.Message}}</div></div>
     {{else if .Draft}}{{template "draft" .Draft}}
     {{else if .Message}}<p class="muted small">{{.Message}}</p>{{end}}

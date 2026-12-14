@@ -17,8 +17,6 @@
 .tip-wrap:hover .tip, .tip-wrap:focus-within .tip { display: block; }
 
 .aio { position: fixed; z-index: 50; right: 16px; bottom: 120px; width: min(460px, calc(100vw - 32px)); max-height: min(70vh, 640px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid #d6dafe; border-radius: var(--r-lg); box-shadow: 0 0 0 4px rgba(67,83,255,.06), var(--shadow-pop); }
-.aio.anchored::before { content: ""; position: absolute; left: var(--tail-x, 24px); top: -6px; width: 10px; height: 10px; background: var(--surface); border-left: 1px solid #d6dafe; border-top: 1px solid #d6dafe; transform: rotate(45deg); }
-.aio.anchored.above::before { top: auto; bottom: -6px; transform: rotate(225deg); }
 .aio-head { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .aio-spark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); flex: none; }
 .aio-spark.live .ic { animation: spin 2.4s linear infinite; }
@@ -89,8 +87,8 @@
 .pg-title { padding: 8px 8px 4px; color: var(--muted); font-size: 11.5px; font-weight: 500; }
 .cmd { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
 .cmd .ic { color: var(--muted); }
-.cmd.cur { background: var(--accent-soft); } .cmd.cur > .ic { color: var(--accent); }
-.cmd.off { cursor: not-allowed; color: var(--faint); } .cmd.off.cur { background: var(--sunken); } .cmd.off > .ic { color: var(--faint); }
+.cmd.is-active { background: var(--accent-soft); } .cmd.is-active > .ic { color: var(--accent); }
+.cmd.off { cursor: not-allowed; color: var(--faint); } .cmd.off.is-active { background: var(--sunken); } .cmd.off > .ic { color: var(--faint); }
 .cmd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-hint { color: var(--muted); font-size: 12px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-why { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-size: 11.5px; white-space: nowrap; }
@@ -102,8 +100,8 @@
 
 /* ---------------------------------------------------------------- live cursors + chat */
 .cursor-layer { position: fixed; inset: 0; z-index: 70; pointer-events: none; overflow: hidden; }
-.cur { position: absolute; left: 0; top: 0; transform: translate(-200px, -200px); transition: transform .1s linear; will-change: transform; }
-.cur.gone { display: none; }
+.cursor-layer .cur { position: absolute; left: 0; top: 0; transform: translate(-200px, -200px); transition: transform .1s linear; will-change: transform; }
+.cursor-layer .cur.sim { transition: transform .22s ease-out; }
 .cur-ptr { width: 18px; height: 18px; fill: var(--c); stroke: #fff; stroke-width: 1.4; filter: drop-shadow(0 1px 1px rgba(0,0,0,.2)); }
 .cur-name { position: absolute; left: 14px; top: 16px; padding: 1px 6px; border-radius: 4px; background: var(--c); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .bubble { position: absolute; display: flex; gap: 6px; align-items: center; max-width: 260px; padding: 5px 10px 5px 6px; border-radius: 4px 14px 14px 14px; background: var(--c); color: #fff; font-size: 12.5px; box-shadow: 0 6px 18px -8px rgba(0,0,0,.4); animation: bubble 5s ease forwards; }
@@ -116,3 +114,6 @@
 @media (prefers-reduced-motion: reduce) {
   .bubble { animation: none !important; }
 }
+.aio-steps { margin-bottom: 8px; }
+.aio-steps summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
+.aio-steps[open] summary { margin-bottom: 4px; }

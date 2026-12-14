@@ -368,7 +368,7 @@ function filterPalette() {
 }
 function markCur() {
   const v = visibleCmds();
-  v.forEach((c, i) => c.classList.toggle('cur', i === pIndex));
+  v.forEach((c, i) => c.classList.toggle('is-active', i === pIndex));
   const c = v[pIndex];
   if (c) { c.scrollIntoView({ block: 'nearest' }); pq.setAttribute('aria-activedescendant', ''); }
 }
@@ -424,7 +424,7 @@ palette.addEventListener('mousemove', (e) => {
   const c = e.target.closest('.cmd');
   if (!c) return;
   const i = visibleCmds().indexOf(c);
-  if (i >= 0 && i !== pIndex) { pIndex = i; visibleCmds().forEach((x, j) => x.classList.toggle('cur', j === i)); }
+  if (i >= 0 && i !== pIndex) { pIndex = i; visibleCmds().forEach((x, j) => x.classList.toggle('is-active', j === i)); }
 });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-palette-open]')) openPalette(); });
 

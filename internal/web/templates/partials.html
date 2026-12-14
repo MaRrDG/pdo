@@ -1,0 +1,21 @@
+{{/* Shared partials: page content switch, status pill, viewers, diff table. Per-view templates live in view_*.html. */}}
+{{define "content"}}<section id="view-content" class="content">
+  {{if .ReadOnly}}<div class="ro-banner">{{template "i" "eye"}}<span>You are looking at <b>v{{.ViewNum}}</b>, a read-only snapshot.</span><a href="{{.HeadHref}}">Back to HEAD v{{.Head}}</a></div>{{end}}
+  {{if .Brief}}{{template "brief" .}}{{end}}
+  {{if .Plan}}{{template "plan" .}}{{end}}
+  {{if .Intents}}{{template "intents" .}}{{end}}
+  {{if .WF}}{{template "wireframe" .}}{{end}}
+  {{if .Approvals}}{{template "approvals" .}}{{end}}
+  {{if .Export}}{{template "export" .}}{{end}}
+  {{if .History}}{{template "history" .}}{{end}}
+</section>{{end}}
+
+{{define "pill"}}<span class="pill {{statusClass .}}">{{if eq . "validated"}}{{template "i" "lock"}}{{else if eq . "stale"}}{{template "i" "triangle-alert"}}{{end}}{{statusLabel .}}</span>{{end}}
+
+{{define "viewers"}}{{range .}}<span class="viewer" style="{{cvar .Color}}"><span class="avatar xs" style="{{bg .Color}}">{{.Initials}}</span>{{.Name}} is {{.Verb}}</span>{{end}}{{end}}
+
+{{define "diff"}}<table class="diff"><thead><tr><th>Change</th><th>Where</th><th>Before</th><th aria-hidden="true"></th><th>After</th>{{if .}}{{with index . 0}}{{if .Decision}}<th>For you</th>{{end}}{{end}}{{end}}</tr></thead>
+<tbody>{{range .}}<tr class="{{if .Derived}}derived{{end}}"><td><span class="op op-{{.Kind}}">{{.Kind}}</span></td><td><code>{{.Entity}}</code>{{if .Path}}<code class="path">{{.Path}}</code>{{end}}{{if .Agent}}<span class="by">{{template "i" "bot"}}{{.Agent}}</span>{{end}}{{if .Derived}}<span class="by">derived</span>{{end}}</td>
+<td class="before">{{if .Before}}<code>{{.Before}}</code>{{else}}<span class="none">none</span>{{end}}</td><td class="arrow">{{template "i" "arrow-right"}}</td><td class="after">{{if .After}}<code>{{.After}}</code>{{else}}<span class="none">none</span>{{end}}</td>
+{{if .Decision}}<td><span class="pill {{.DecisionClass}}">{{.Decision}}</span></td>{{end}}</tr>{{end}}</tbody></table>{{end}}
+

@@ -135,7 +135,7 @@ func TestDemoScriptOverHTTP(t *testing.T) {
 	if code != 200 || e.app.Head().Number != 4 {
 		t.Fatalf("approve: %d %s (HEAD v%d)", code, body, e.app.Head().Number)
 	}
-	if _, page := e.get(ana, "/p/acme/wireframe"); !strings.Contains(page, "⚠ stale") {
+	if _, page := e.get(ana, "/p/acme/wireframe"); !strings.Contains(page, `class="frame is-stale`) || !strings.Contains(page, "Stale</span>") {
 		t.Fatalf("Compose screen should show stale")
 	}
 

@@ -3,68 +3,140 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · {{.Project.Name}} · PDO Studio</title>
-<link rel="stylesheet" href="/static/app.css">
-<script type="module" src="/static/datastar.js"></script>
+<title>{{.Title}} - {{.Project.Name}} - PDO Studio</title>
+<link rel="stylesheet" href="{{asset "base.css"}}">
+<link rel="stylesheet" href="{{asset "live.css"}}">
+<link rel="stylesheet" href="{{asset "plan.css"}}">
+<link rel="stylesheet" href="{{asset "canvas.css"}}">
+<link rel="stylesheet" href="{{asset "wireframe.css"}}">
+<script type="module" src="{{asset "datastar.js"}}"></script>
+<script type="module" src="{{asset "live.js"}}"></script>
+<script type="module" src="{{asset "canvas.js"}}"></script>
+<script type="module" src="{{asset "proto.js"}}"></script>
 </head>
-<body data-signals="{{.Signals}}">
+<body class="v-{{.View}}" data-signals="{{.Signals}}" data-me="{{.Me.ID}}" data-tab="{{.Tab}}" data-view="{{.View}}"
+  data-presence-url="{{.PresenceURL}}" data-cursor-url="/p/acme/cursor?tab={{.Tab}}" data-chat-url="/p/acme/chat?tab={{.Tab}}">
+{{template "sprite"}}
 <div id="sse" hidden data-init="@get({{jsstr .StreamURL}}, {openWhenHidden: true, retry: 'always', retryMaxCount: 1000})"></div>
-{{template "topbar" .}}
-<div class="shell">
-  {{template "stepper" .}}
-  <main class="main {{if .Agent}}with-agent{{end}}">
-    {{template "content" .}}
-    {{if .Agent}}{{template "agent-panel" .}}{{end}}
-  </main>
+<div class="sr-only" aria-hidden="true">
+  <input id="sig-sel" tabindex="-1" data-bind:sel>
+  <input id="sig-tgt" tabindex="-1" data-bind:tgt>
+  <input id="sig-anc" tabindex="-1" data-bind:anc>
 </div>
+<div class="app">
+  {{template "topbar" .}}
+  {{template "stepper" .}}
+  <main id="main" class="main" data-anchor="view">
+    {{template "content" .}}
+  </main>
+  {{if .Agent}}{{template "composer" .}}{{end}}
+</div>
+{{template "ai-overlay" .}}
+{{template "toolbar" .}}
+{{template "palette" .}}
+<div id="trace-pop" class="trace-pop" hidden role="dialog" aria-label="Trace to v0"></div>
+<div id="chat-box" class="chat-box" hidden style="{{cvar .Me.Color}}"><b>{{.Me.Initials}}</b><input id="chat-input" maxlength="140" placeholder="Say something, Enter to send" autocomplete="off" aria-label="Quick chat message"></div>
+<div id="cursor-layer" class="cursor-layer" aria-hidden="true"></div>
 <div id="toast"></div>
+<script id="trace-data" type="application/json">{{.TraceJSON}}</script>
 </body>
 </html>{{end}}
 
+{{define "logo"}}<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="11" height="11" rx="3"/><rect x="10" y="10" width="11" height="11" rx="3"/></svg>{{end}}
+
 {{define "topbar"}}<header id="topbar" class="topbar">
-  <div class="brand"><span class="logo">◆</span> PDO Studio <span class="sep">/</span> <strong>{{.Project.Name}}</strong> <span class="muted">· {{.Project.ClientName}}</span></div>
+  <a class="brand" href="/p/acme/brief" aria-label="PDO Studio">{{template "logo"}}<span class="brand-name">PDO Studio</span></a>
+  <span class="crumb-sep" aria-hidden="true"></span>
+  <span class="project"><b>{{.Project.Name}}</b><span class="muted">{{.Project.ClientName}}</span></span>
   <div class="menu ver-menu">
-    <button class="menu-btn {{if .ReadOnly}}ro{{end}}" type="button">v{{.ViewNum}} {{if .ReadOnly}}· read-only{{else}}· HEAD{{end}} ▾</button>
-    <div class="menu-list">
-      {{range .Versions}}<a class="menu-item {{if .Current}}current{{end}}" href="{{.Href}}"><b>v{{.Number}}</b>{{if .IsHead}} <span class="chip chip-ok">HEAD</span>{{end}} <span class="muted">{{.Author}} · {{short .Reason 48}}</span></a>{{end}}
+    <button class="menu-btn {{if .ReadOnly}}ro{{end}}" type="button" aria-haspopup="true">{{template "i" "history"}}<b>v{{.ViewNum}}</b>{{if .ReadOnly}}<span class="pill pill-amber">read-only</span>{{else}}<span class="pill pill-muted">HEAD</span>{{end}}{{template "i" "chevron-down"}}</button>
+    <div class="menu-list" role="menu">
+      {{range .Versions}}<a class="menu-item {{if .Current}}current{{end}}" role="menuitem" href="{{.Href}}"><b>v{{.Number}}</b>{{if .IsHead}}<span class="pill pill-ok">HEAD</span>{{end}}<span class="menu-meta">{{.Author}}: {{short .Reason 46}}</span></a>{{end}}
     </div>
   </div>
-  <div id="presence-bar" class="presence-bar" title="Who is here">
-    {{range .Presence}}<span class="pres {{if .IsMe}}me{{end}}" title="{{.Name}} ({{.Role}}) · {{.Where}}"><span class="avatar" style="{{bg .Color}}">{{.Initials}}</span><span class="pres-text"><b>{{.Name}}</b>{{if .IsMe}} (you){{end}} <span class="muted">{{.Where}}</span>{{if .Typing}} <span class="typing">✎</span>{{end}}</span></span>{{end}}
-  </div>
   <div class="spacer"></div>
-  <button class="btn btn-ghost" type="button" data-on:click="confirm('Reset the demo to the seed state (v3) for everyone?') && @post('/p/acme/reset')">Reset demo</button>
+  <div id="presence-bar" class="presence-bar" aria-label="People here">
+    {{range .Presence}}<span class="pres {{if .IsMe}}me{{end}} {{if .Typing}}typing{{end}}" style="{{cvar .Color}}" title="{{.Name}}{{if .IsMe}} (you){{end}}: {{.Where}}"><span class="avatar" style="{{bg .Color}}">{{.Initials}}</span><span class="pres-tip"><b>{{.Name}}{{if .IsMe}} (you){{end}}</b><span>{{.Where}}</span></span></span>{{end}}
+    {{if .SimOn}}<span class="pres sim" style="--c:#db2777" title="Radu (sim): simulated teammate, display only"><span class="avatar" style="background:#db2777">RS</span><span class="pres-tip"><b>Radu (sim)</b><span>Simulated teammate, display only</span></span></span>{{end}}
+  </div>
+  <button class="kbd-btn" type="button" data-palette-open aria-label="Open command palette">{{template "i" "search"}}<span>Search and commands</span><kbd>Ctrl K</kbd></button>
   <div class="menu user-menu">
-    <button class="menu-btn me-btn" type="button"><span class="avatar" style="{{bg .Me.Color}}">{{.Me.Initials}}</span> {{.Me.Name}} <span class="muted">· {{.Me.RoleName}}</span> ▾</button>
-    <div class="menu-list right">
-      <div class="menu-head">Sign in as…</div>
-      {{range .Users}}<form method="post" action="/signin"><input type="hidden" name="user" value="{{.ID}}"><input type="hidden" name="next" value="{{$.Path}}"><button class="menu-item {{if .Active}}current{{end}}" type="submit"><span class="avatar sm" style="{{bg .Color}}">{{.Initials}}</span> {{.Name}} <span class="muted">{{.RoleName}}</span></button></form>{{end}}
-      <form method="post" action="/signout"><button class="menu-item" type="submit">Sign out</button></form>
+    <button class="menu-btn me-btn" type="button" aria-haspopup="true"><span class="avatar" style="{{bg .Me.Color}}">{{.Me.Initials}}</span><span class="me-name">{{.Me.Name}}<small>{{.Me.RoleName}}</small></span>{{template "i" "chevron-down"}}</button>
+    <div class="menu-list right" role="menu">
+      <div class="menu-head">Sign in as</div>
+      {{range .Users}}<form method="post" action="/signin"><input type="hidden" name="user" value="{{.ID}}"><input type="hidden" name="next" value="{{$.Path}}"><button class="menu-item {{if .Active}}current{{end}}" role="menuitem" type="submit"><span class="avatar sm" style="{{bg .Color}}">{{.Initials}}</span>{{.Name}}<span class="menu-meta">{{.RoleName}}</span></button></form>{{end}}
+      <form method="post" action="/signout"><button class="menu-item" role="menuitem" type="submit">{{template "i" "log-out"}}Sign out</button></form>
     </div>
   </div>
 </header>{{end}}
 
-{{define "stepper"}}<nav id="stepper" class="stepper">
-  <div class="stepper-title">Cycle</div>
-  {{range $i, $s := .Steps}}<a class="step {{if $s.Active}}active{{end}}" href="{{$s.Href}}"><span class="step-n">{{add $i 1}}</span><span class="step-label">{{$s.Label}}</span>{{if $s.Badge}}<span class="badge {{if $s.Mine}}badge-hot{{end}}" title="{{$s.Badge}} open change request(s){{if $s.Mine}}, {{$s.Mine}} awaiting your decision{{end}}">{{$s.Badge}}</span>{{end}}<span class="dots">{{range $s.Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}">{{.Initials}}</span>{{end}}</span></a>{{end}}
-  <div class="stepper-sep"></div>
-  {{with .HistoryStep}}<a class="step {{if .Active}}active{{end}}" href="{{.Href}}"><span class="step-n">⟲</span><span class="step-label">{{.Label}}</span><span class="dots">{{range .Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}">{{.Initials}}</span>{{end}}</span></a>{{end}}
-  <div class="stepper-foot">
-    <div><b>{{.Me.Name}}</b> · {{.Me.RoleName}}</div>
-    <div class="muted">HEAD is v{{.Head}}{{if .OpenCRs}} · {{.OpenCRs}} open CR{{end}}</div>
-  </div>
+{{define "stepper"}}<nav id="stepper" class="stepper" aria-label="Cycle">
+  {{range .Steps}}<a class="step {{if .Active}}active{{end}}" href="{{.Href}}" {{if .Active}}aria-current="page"{{end}}>{{template "i" .Icon}}<span>{{.Label}}</span>{{if .Badge}}<span class="badge {{if .Mine}}hot{{end}}" title="{{.Badge}} open change {{plural .Badge "request" "requests"}}{{if .Mine}}, {{.Mine}} for you to decide{{end}}">{{.Badge}}</span>{{end}}{{if .Dots}}<span class="dots">{{range .Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}"></span>{{end}}</span>{{end}}</a>{{end}}
+  <span class="step-gap"></span>
+  {{with .HistoryStep}}<a class="step {{if .Active}}active{{end}}" href="{{.Href}}">{{template "i" "history"}}<span>{{.Label}}</span>{{if .Dots}}<span class="dots">{{range .Dots}}<span class="dot" style="{{bg .Color}}" title="{{.Name}}"></span>{{end}}</span>{{end}}</a>{{end}}
+  <span class="head-note">HEAD v{{.Head}}{{if .OpenCRs}}, {{.OpenCRs}} open change {{plural .OpenCRs "request" "requests"}}{{end}}</span>
 </nav>{{end}}
 
+{{define "composer"}}<div class="composer" role="region" aria-label="AI agent">
+  <div class="composer-who">{{template "i" "sparkles"}}<b>{{.Agent.Title}}</b><span>runs as {{.Me.Name}}, with {{.Me.Name}}'s permissions</span>
+    <span class="tip-wrap"><button class="icon-btn" type="button" aria-label="Agent contract">{{template "i" "info"}}</button>
+      <span class="tip"><b>{{.Agent.Title}}</b> ({{.Agent.Name}})<br>{{.Agent.Role}}<br><br><b>Must:</b> {{join .Agent.Must "; "}}<br><b>Must not:</b> {{join .Agent.MustNot "; "}}<br><b>Permissions:</b> {{.Agent.Permissions}}<br><br>Scripted stand-in for the real model: deterministic output behind the real Agent interface.</span></span>
+    {{if not .Agent.CanPropose}}<span class="pill pill-muted" title="{{.Agent.WhyNot}}">{{template "i" "lock"}}Read only</span>{{end}}
+  </div>
+  <div class="composer-row" data-ignore-morph>
+    <textarea class="prompt" rows="1" data-bind:prompt aria-label="Instruction for the agent" data-on:input__debounce.400ms="@post('{{.TypingURL}}')"></textarea>
+    <button class="btn btn-ai" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.Agent.RunURL}}')">{{template "i" "sparkles"}}{{if eq .Agent.Name "wireframe"}}Regenerate{{else}}Ask agent{{end}}</button>
+  </div>
+</div>{{end}}
+
+{{define "toolbar"}}<div id="sel-toolbar" class="seltool" role="toolbar" aria-label="Selection actions" hidden>
+  <div class="seltool-head"><span class="seltool-kind"></span><code class="seltool-label"></code><button class="icon-btn" type="button" data-tb-close aria-label="Clear selection">{{template "i" "x"}}</button></div>
+  <div class="seltool-row">
+    <button class="tb" type="button" data-tb="refine" data-on:click="@post('/p/acme/act/refine?tab={{.Tab}}')">{{template "i" "sparkles"}}<span>Ask AI to refine</span></button>
+    <button class="tb" type="button" data-tb="flag">{{template "i" "flag"}}<span>Flag ambiguity</span></button>
+    <button class="tb" type="button" data-tb="propose">{{template "i" "pencil"}}<span>Propose change</span></button>
+    <button class="tb" type="button" data-tb="trace">{{template "i" "quote"}}<span>Trace to v0</span></button>
+  </div>
+  <div class="seltool-why" hidden></div>
+  <div class="seltool-pane" data-pane="flag" hidden>
+    <input data-bind:flag maxlength="280" placeholder="What is unclear here?" aria-label="Ambiguity">
+    <button class="btn btn-sm" type="button" data-tb-submit="flag" data-on:click="@post('/p/acme/act/flag?tab={{.Tab}}')">{{template "i" "flag"}}Flag</button>
+  </div>
+  <div class="seltool-pane" data-pane="propose" hidden>
+    <textarea data-bind:ask rows="2" aria-label="What should change"></textarea>
+    <button class="btn btn-sm btn-ai" type="button" data-tb-submit="propose" data-on:click="@post('/p/acme/act/propose?tab={{.Tab}}')">{{template "i" "sparkles"}}Propose</button>
+  </div>
+</div>{{end}}
+
+{{define "palette"}}<div id="palette" class="palette" hidden>
+  <div class="palette-scrim" data-palette-close></div>
+  <div class="palette-box" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-in">{{template "i" "search"}}<input id="palette-q" placeholder="Type a command, a branch, an intent or a screen" autocomplete="off" aria-label="Search commands" role="combobox" aria-controls="palette-cmds" aria-expanded="true"><kbd>Esc</kbd></div>
+    {{template "palette-cmds" .}}
+    <div class="palette-foot"><span><kbd>Up</kbd><kbd>Down</kbd> to move</span><span><kbd>Enter</kbd> to run</span><span><kbd>/</kbd> quick chat on the canvas</span></div>
+  </div>
+</div>{{end}}
+
+{{define "palette-cmds"}}<div id="palette-cmds" class="palette-list" role="listbox">
+{{range .Palette}}<div class="pg"><div class="pg-title">{{.Title}}</div>
+{{range .Cmds}}<div class="cmd {{if .Disabled}}off{{end}}" role="option" aria-disabled="{{if .Disabled}}true{{else}}false{{end}}" data-label="{{.Label}}" data-kw="{{.Keywords}} {{.Hint}}">
+  {{template "i" .Icon}}<span class="cmd-label">{{.Label}}</span>{{if .Disabled}}<span class="cmd-why">{{template "i" "lock"}}{{.Why}}</span>{{else if .Hint}}<span class="cmd-hint">{{.Hint}}</span>{{end}}
+  {{if not .Disabled}}{{if eq .Kind "link"}}<a class="cmd-act" href="{{.Href}}" tabindex="-1" aria-hidden="true"></a>{{else if eq .Kind "post"}}{{if .Confirm}}<button class="cmd-act" type="button" tabindex="-1" aria-hidden="true" data-on:click="confirm({{.Confirm}}) && @post({{.URL}})"></button>{{else}}<button class="cmd-act" type="button" tabindex="-1" aria-hidden="true" data-on:click="@post({{.URL}})"></button>{{end}}{{else}}<button class="cmd-act" type="button" tabindex="-1" aria-hidden="true" data-js="{{.JS}}"></button>{{end}}{{end}}
+</div>{{end}}</div>{{end}}
+<div class="palette-empty">No command matches. Try a branch, intent or screen name.</div>
+</div>{{end}}
+
 {{define "signin"}}<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · PDO Studio</title><link rel="stylesheet" href="/static/app.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - PDO Studio</title><link rel="stylesheet" href="{{asset "base.css"}}"></head>
 <body class="signin-body">
 <div class="signin">
-  <div class="brand big"><span class="logo">◆</span> PDO Studio</div>
-  <p class="muted">Proof of concept · {{.Project.Name}}. No real auth: pick who you are. The server resolves permissions from this identity.</p>
+  <div class="brand big">{{template "logo"}}<span>PDO Studio</span></div>
+  <h1>Who are you today?</h1>
+  <p class="muted">{{.Project.Name}} proof of concept. There is no real sign-in: pick a person and the server resolves their permissions from that identity.</p>
   <div class="signin-grid">
   {{range .Users}}<form method="post" action="/signin"><input type="hidden" name="user" value="{{.ID}}"><input type="hidden" name="next" value="{{$.Next}}">
-    <button class="signin-card" type="submit"><span class="avatar lg" style="{{bg .Color}}">{{.Initials}}</span><span><b>{{.Name}}</b><br><span class="muted">{{.RoleName}}</span></span></button></form>{{end}}
+    <button class="signin-card" type="submit" style="{{cvar .Color}}"><span class="avatar lg" style="{{bg .Color}}">{{.Initials}}</span><span><b>{{.Name}}</b><span class="muted">{{.RoleName}}</span></span></button></form>{{end}}
   </div>
-  <p class="muted small">Tip: open a second browser (or a private window) and sign in as someone else to see live updates and presence.</p>
+  <p class="muted small">Open a second browser or a private window and sign in as someone else to see live cursors, selections and quick chat.</p>
 </div>
 </body></html>{{end}}

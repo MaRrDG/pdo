@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -51,12 +53,16 @@ type Server struct {
 	app  *app.App
 	bus  *realtime.Bus
 	hub  *realtime.Hub
+	cur  *realtime.CursorHub
+	sim  *realtime.Sim
 	tmpl *template.Template
 	opt  Options
 	mux  *http.ServeMux
 }
 
 var views = map[string]bool{"brief": true, "plan": true, "intents": true, "wireframe": true, "approvals": true, "export": true, "history": true}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func New(a *app.App, bus *realtime.Bus, hub *realtime.Hub, opt Options) *Server {
 	if opt.Heartbeat == 0 {
@@ -74,21 +80,78 @@ func New(a *app.App, bus *realtime.Bus, hub *realtime.Hub, opt Options) *Server 
 		"vurl": func(t, id string) string {
 			return "/p/" + seed.Slug + "/validate?" + url.Values{"type": {t}, "id": {id}}.Encode()
 		},
-		"indent": func(d int) template.CSS {
-			return template.CSS(fmt.Sprintf("padding-left:%dpx", 10+d*18))
+		// cvar sets the per-person colour custom property (seed colours only).
+		"cvar": func(c string) template.CSS {
+			if !hexColor.MatchString(c) {
+				c = "#71717a"
+			}
+			return template.CSS("--c:" + c)
 		},
-		"bg": func(c string) template.CSS { return template.CSS("background:" + c) },
+		"bg": func(c string) template.CSS {
+			if !hexColor.MatchString(c) {
+				c = "#71717a"
+			}
+			return template.CSS("background:" + c)
+		},
 		"short": func(s string, n int) string {
 			if len([]rune(s)) <= n {
 				return s
 			}
 			return string([]rune(s)[:n-1]) + "…"
 		},
+		"fx":          func(f float64) string { return strconv.FormatFloat(f, 'f', 4, 64) },
+		"aBranch":     anchorBranch,
+		"aIntent":     anchorIntent,
+		"aScreen":     anchorScreen,
+		"aComp":       anchorComp,
+		"aCR":         anchorCR,
+		"aReq":        anchorReq,
+		"aCheck":      anchorCheck,
+		"aVersion":    anchorVersion,
+		"aEpic":       anchorEpic,
+		"aFlow":       anchorFlow,
+		"aProto":      anchorProto,
+		"plural":      func(n int, one, many string) string { return map[bool]string{true: one, false: many}[n == 1] },
+		"statusLabel": statusLabel,
+		// asset is a static URL with a content-hash query, so a new build never
+		// runs against stale cached CSS/JS.
+		"asset": func(name string) string { return "/static/" + name + "?v=" + assetVersion },
+		"dict": func(kv ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[fmt.Sprint(kv[i])] = kv[i+1]
+			}
+			return m
+		},
 	}
 	t := template.Must(template.New("").Funcs(funcs).ParseFS(templateFS, "templates/*.html"))
-	s := &Server{app: a, bus: bus, hub: hub, tmpl: t, opt: opt, mux: http.NewServeMux()}
+	s := &Server{app: a, bus: bus, hub: hub, cur: realtime.NewCursorHub(), tmpl: t, opt: opt, mux: http.NewServeMux()}
+	s.sim = realtime.NewSim(s.cur, s.simScript())
 	s.routes()
 	return s
+}
+
+// statusLabel is the human copy for a status pill.
+func statusLabel(st any) string {
+	switch fmt.Sprint(st) {
+	case "validated":
+		return "Validated"
+	case "accepted":
+		return "Accepted"
+	case "proposed":
+		return "Proposed"
+	case "stale":
+		return "Stale"
+	case "rejected":
+		return "Rejected"
+	case "approved":
+		return "Approved"
+	case "withdrawn":
+		return "Withdrawn"
+	case "conflicted":
+		return "Conflicted"
+	}
+	return fmt.Sprint(st)
 }
 
 func (s *Server) Handler() http.Handler { return s.mux }
@@ -123,6 +186,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /p/{project}/validate", s.withUser(s.handleValidate))
 	s.mux.HandleFunc("POST /p/{project}/export/run", s.withUser(s.handleExport))
 	s.mux.HandleFunc("POST /p/{project}/reset", s.withUser(s.handleReset))
+	s.mux.HandleFunc("POST /p/{project}/cursor", s.withUser(s.handleCursor))
+	s.mux.HandleFunc("POST /p/{project}/chat", s.withUser(s.handleChat))
+	s.mux.HandleFunc("POST /p/{project}/sim", s.withUser(s.handleSim))
+	s.mux.HandleFunc("POST /p/{project}/act/{action}", s.withUser(s.handleAct))
 }
 
 func cacheStatic(h http.Handler) http.Handler {
@@ -218,16 +285,18 @@ func (s *Server) render(w http.ResponseWriter, name string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(buf.Bytes())
+	w.Write([]byte(glyphs.Replace(buf.String())))
 }
 
+// renderString renders a fragment. Backend messages and seed data may carry
+// arrows or symbol glyphs; they are replaced so only SVG icons reach the UI.
 func (s *Server) renderString(name string, data any) string {
 	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		log.Printf("render %s: %v", name, err)
 		return fmt.Sprintf(`<div id="toast" class="toast err">render error: %s</div>`, template.HTMLEscapeString(err.Error()))
 	}
-	return buf.String()
+	return glyphs.Replace(buf.String())
 }
 
 func newTab() string {
@@ -246,17 +315,16 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request, u domain.Use
 	s.render(w, "layout", pg)
 }
 
-// fragments renders everything a stream re-sends on an event.
+// fragments renders everything a stream re-sends on an event (never on
+// cursor traffic, which only patches #cursor-layer).
 func (s *Server) fragments(pg *Page, withAgent bool) string {
 	var b strings.Builder
-	b.WriteString(s.renderString("topbar", pg))
-	b.WriteString("\n")
-	b.WriteString(s.renderString("stepper", pg))
-	b.WriteString("\n")
-	b.WriteString(s.renderString("content", pg))
-	if withAgent && pg.Agent != nil {
+	for _, name := range []string{"topbar", "stepper", "content", "palette-cmds"} {
+		b.WriteString(s.renderString(name, pg))
 		b.WriteString("\n")
-		b.WriteString(s.renderString("agent-output", pg.Agent))
+	}
+	if withAgent {
+		b.WriteString(s.renderString("ai-overlay", pg))
 	}
 	return b.String()
 }
@@ -285,6 +353,8 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, u domain.U
 	_ = rc.SetReadDeadline(time.Time{})
 	events, unsub := s.bus.Subscribe()
 	defer unsub()
+	frames, unsubFrames := s.cur.Subscribe(view)
+	defer unsubFrames()
 	sse := datastar.NewSSE(w, r)
 
 	join := func() uint64 {
@@ -321,6 +391,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, u domain.U
 				if _, ok := s.hub.Get(u.ID, tab); !ok {
 					gen = join() // reaped (e.g. after a long stall): re-register
 				}
+			}
+		case f := <-frames:
+			// Cursor layer only: a small patch, never a page re-render.
+			if err := sse.PatchElements(s.cursorLayer(f, u.ID)); err != nil {
+				return
 			}
 		case ev, ok := <-events:
 			if !ok {
@@ -370,7 +445,12 @@ func sendToast(sse *datastar.ServerSentEventGenerator, kind, msg string) error {
 }
 
 func toast(kind, msg string) string {
-	return fmt.Sprintf(`<div id="toast" class="toast %s" data-ts="%d">%s</div>`, kind, time.Now().UnixNano(), template.HTMLEscapeString(msg))
+	icon := map[string]string{"ok": "circle-check", "warn": "triangle-alert", "err": "circle-x"}[kind]
+	if icon == "" {
+		icon = "info"
+	}
+	return fmt.Sprintf(`<div id="toast" class="toast %s" data-ts="%d" role="status"><svg class="ic" aria-hidden="true"><use href="#i-%s"/></svg><span>%s</span></div>`,
+		kind, time.Now().UnixNano(), icon, template.HTMLEscapeString(noGlyph(msg)))
 }
 
 func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal) {
@@ -386,42 +466,16 @@ func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request, u domain
 	datastar.NewSSE(w, r) // empty event stream: nothing to patch for the caller
 }
 
+// handleAgent runs the view's stage agent from the AI composer; the result
+// streams into the docked AI overlay.
 func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal) {
 	sg := readSignals(r)
 	name := r.PathValue("agent")
-	q := r.URL.Query()
 	branchID := ""
-	head := s.app.Head().Snapshot
-	if b := head.BranchByKey(q.Get("branch")); b != nil {
+	if b := s.app.Head().Snapshot.BranchByKey(r.URL.Query().Get("branch")); b != nil {
 		branchID = b.ID
 	}
-	out, err := s.app.RunAgent(r.Context(), p, name, agents.Request{Instruction: sg.Prompt, BranchID: branchID})
-	sse := datastar.NewSSE(w, r)
-	if err != nil {
-		_ = sendToast(sse, "err", err.Error())
-		return
-	}
-	res := AgentResultVM{Agent: name, User: u.Name, Lines: out.Proposal.Lines, Denied: out.Denied, Message: out.Message, Ambiguities: out.Proposal.Ambiguities}
-	// Stream the scripted proposal line by line (the real agent would stream tokens).
-	_ = sse.PatchElements(s.renderString("agent-stream", res))
-	for _, line := range out.Proposal.Lines {
-		if s.opt.StreamDelay > 0 {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-time.After(s.opt.StreamDelay):
-			}
-		}
-		_ = sse.PatchElements(fmt.Sprintf(`<li>%s</li>`, template.HTMLEscapeString(line)), datastar.WithSelectorID("agent-log"), datastar.WithModeAppend())
-	}
-	if s.opt.StreamDelay > 0 {
-		time.Sleep(s.opt.StreamDelay)
-	}
-	res.Draft = s.draftVM(p, out.Draft)
-	_ = sse.PatchElements(s.renderString("agent-result", res))
-	if out.Denied {
-		_ = sendToast(sse, "err", "No permission to propose: agents inherit your permissions")
-	}
+	s.streamAgent(w, r, u, p, name, agents.Request{Instruction: sg.Prompt, BranchID: branchID}, "", "")
 }
 
 func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal) {
@@ -456,7 +510,7 @@ func (s *Server) handleDiscard(w http.ResponseWriter, r *http.Request, u domain.
 		_ = sendToast(sse, "err", err.Error())
 		return
 	}
-	_ = sse.PatchElements(`<div id="agent-output" class="agent-output"><p class="muted">Draft discarded.</p></div>`)
+	_ = sse.PatchElements(s.renderString("draft-discarded", nil))
 }
 
 func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request, u domain.User, p policy.Principal) {
@@ -475,7 +529,7 @@ func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request, u domain.U
 	}
 	msg := fmt.Sprintf("%s %s", cr.ID, cr.Status)
 	if v != nil {
-		msg += fmt.Sprintf(" → v%d is HEAD", v.Number)
+		msg += fmt.Sprintf(", v%d is HEAD", v.Number)
 	}
 	_ = sendToast(sse, "ok", msg)
 	_ = sse.PatchSignals([]byte(`{"comment":""}`))
@@ -514,7 +568,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, u domain.U
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, app.ErrBlocked) {
-			msg = "Export refused — " + msg
+			msg = "Export refused: " + msg
 		}
 		_ = sendToast(sse, "err", msg)
 		return
@@ -549,3 +603,21 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request, u domain.Us
 
 // Shutdown helper for main.
 func (s *Server) Context() context.Context { return context.Background() }
+
+// assetVersion is a short hash over every embedded static file.
+var assetVersion = func() string {
+	h := sha256.New()
+	_ = fs.WalkDir(staticFS, "static", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := staticFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		h.Write([]byte(p))
+		h.Write(b)
+		return nil
+	})
+	return fmt.Sprintf("%x", h.Sum(nil))[:10]
+}()

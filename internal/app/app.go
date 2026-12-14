@@ -716,6 +716,59 @@ func (a *App) Validate(p policy.Principal, entityType, entityID, reason string) 
 	return res, err
 }
 
+// MaxAmbiguityLen bounds a flagged ambiguity's text.
+const MaxAmbiguityLen = 280
+
+// FlagAmbiguityOp builds the op that records an open question on an entity
+// (branch, intent, flow or wireframe). It is an ordinary add op on the
+// entity, so policy evaluates it like any other edit of that entity.
+func FlagAmbiguityOp(p policy.Principal, entityType, entityID, target, text string) (domain.Op, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || len([]rune(text)) > MaxAmbiguityLen {
+		return domain.Op{}, fmt.Errorf("%w: describe the ambiguity in 1 to %d characters", ErrInvalid, MaxAmbiguityLen)
+	}
+	switch entityType {
+	case domain.TypeBranch, domain.TypeIntent, domain.TypeFlow, domain.TypeWireframe:
+	default:
+		return domain.Op{}, fmt.Errorf("%w: cannot flag an ambiguity on %s", ErrInvalid, entityType)
+	}
+	op := domain.Op{Kind: domain.OpAdd, EntityType: entityType, EntityID: entityID, Path: "/ambiguities/-",
+		After: domain.MustJSON(domain.Ambiguity{Text: text, Target: target, RaisedBy: p.UserID})}
+	if p.ViaAgent != "" {
+		op.OriginAgent = p.ViaAgent
+	}
+	return op, nil
+}
+
+// FlagAmbiguity records an open question on an entity through the normal
+// draft + commit path (like Validate): every op is evaluated by policy for
+// the principal, so ALLOW -> version, REQUIRE_APPROVAL -> change request,
+// DENY -> refused. It uses a dedicated draft so the user's open agent draft
+// is kept.
+func (a *App) FlagAmbiguity(p policy.Principal, entityType, entityID, target, text string) (*CommitResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	head := a.st.Head()
+	if _, ok := head.Snapshot.Raw(entityType, entityID); !ok {
+		return nil, ErrNotFound
+	}
+	op, err := FlagAmbiguityOp(p, entityType, entityID, target, text)
+	if err != nil {
+		return nil, err
+	}
+	d := &domain.Draft{ID: a.st.NextID("drf_"), ProjectID: head.ProjectID, BaseVersionID: head.ID, Owner: p.UserID,
+		Status: domain.DraftOpen, Source: "flag-ambiguity", Ops: []domain.Op{op}, CreatedAt: a.now()}
+	a.st.PutDraft(d)
+	reason := fmt.Sprintf("Flag ambiguity on %s %s", entityType, head.Snapshot.EntityKey(entityType, entityID))
+	res, err := a.commitDraft(p, d.ID, reason)
+	if err != nil || res.Outcome == "denied" {
+		cp := *d
+		cp.Status = domain.DraftDiscarded
+		a.st.PutDraft(&cp)
+	}
+	return res, err
+}
+
 // AgentOutcome is what RunAgent returns.
 type AgentOutcome struct {
 	Run       *domain.AgentRun

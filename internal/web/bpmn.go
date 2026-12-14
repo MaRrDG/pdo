@@ -26,7 +26,7 @@ type pt struct{ x, y float64 }
 // events, boundary errors and conditional edges. Task nodes carry
 // data-class:hl so selecting an intent highlights them client-side; the
 // server also renders the highlight for the tab's current focus.
-func renderFlowSVG(f *domain.BpmnFlow, s *domain.Snapshot, focus, presenceURL string) template.HTML {
+func renderFlowSVG(f *domain.BpmnFlow, s *domain.Snapshot, focus string, tgt func(domain.Node) *TargetVM) template.HTML {
 	nodes := map[string]domain.Node{}
 	for _, n := range f.Nodes {
 		nodes[n.ID] = n
@@ -110,8 +110,8 @@ func renderFlowSVG(f *domain.BpmnFlow, s *domain.Snapshot, focus, presenceURL st
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="bpmn" viewBox="0 0 %.0f %.0f" width="100%%" preserveAspectRatio="xMinYMin meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BPMN flow %s">`, width, height, html.EscapeString(f.Key))
-	b.WriteString(`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker></defs>`)
+	fmt.Fprintf(&b, `<svg class="bpmn" viewBox="0 0 %.0f %.0f" width="%.0f" height="%.0f" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="BPMN flow %s">`, width, height, width, height, html.EscapeString(f.Key))
+	b.WriteString(`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a1a1aa"/></marker></defs>`)
 	for i, l := range f.Lanes {
 		role := l.ActorRoleID
 		if ar, ok := s.ActorRoles[l.ActorRoleID]; ok {
@@ -178,15 +178,23 @@ func renderFlowSVG(f *domain.BpmnFlow, s *domain.Snapshot, focus, presenceURL st
 			}
 		}
 		cls := "node node-" + n.Type
-		attrs := ""
+		attrs := fmt.Sprintf(` data-anchor="%s"`, html.EscapeString(anchorNode(n.ID)))
 		if ikey != "" {
 			if ikey == focus {
-				cls += " hl"
+				cls += " is-sel"
 			}
-			attrs = fmt.Sprintf(` data-class:hl="%s" data-on:click="%s" data-intent="%s"`,
-				html.EscapeString("$sel == "+jsString(ikey)),
-				html.EscapeString("$sel = "+jsString(ikey)+"; @post("+jsString(presenceURL)+")"),
-				html.EscapeString(ikey))
+			host := n
+			if n.Type == "boundaryError" {
+				host = nodes[n.AttachedTo]
+				host.ID = n.ID
+			}
+			if tgt != nil {
+				if t := tgt(host); t != nil {
+					t.Anchor = anchorNode(n.ID)
+					attrs = " " + string(t.Attrs())
+				}
+			}
+			attrs += fmt.Sprintf(` data-intent="%s" tabindex="0" role="button" aria-label="%s"`, html.EscapeString(ikey), html.EscapeString(n.Label+", intent "+ikey))
 			if it, ok := s.Intents[n.IntentID]; ok && it.Status == domain.StatusStale {
 				cls += " stale"
 			}
@@ -201,20 +209,20 @@ func renderFlowSVG(f *domain.BpmnFlow, s *domain.Snapshot, focus, presenceURL st
 			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="node-sub" text-anchor="middle">%s</text>`, c.x, c.y+34, html.EscapeString(n.Label))
 		case "exclusiveGateway", "parallelGateway":
 			fmt.Fprintf(&b, `<path d="M%.0f,%.0f L%.0f,%.0f L%.0f,%.0f L%.0f,%.0f Z" class="gw"/>`, c.x, c.y-22, c.x+22, c.y, c.x, c.y+22, c.x-22, c.y)
-			mark := "×"
 			if n.Type == "parallelGateway" {
-				mark = "+"
+				fmt.Fprintf(&b, `<path d="M%.0f,%.0f V%.0f M%.0f,%.0f H%.0f" class="gw-mark"/>`, c.x, c.y-8, c.y+8, c.x-8, c.y, c.x+8)
+			} else {
+				fmt.Fprintf(&b, `<path d="M%.0f,%.0f L%.0f,%.0f M%.0f,%.0f L%.0f,%.0f" class="gw-mark"/>`, c.x-6, c.y-6, c.x+6, c.y+6, c.x+6, c.y-6, c.x-6, c.y+6)
 			}
-			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="gw-mark" text-anchor="middle">%s</text>`, c.x, c.y+6, mark)
 			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="node-sub" text-anchor="middle">%s</text>`, c.x, c.y-30, html.EscapeString(n.Label))
 		case "boundaryError":
-			fmt.Fprintf(&b, `<circle cx="%.0f" cy="%.0f" r="11" class="ev-err"/><text x="%.0f" y="%.0f" class="err-mark" text-anchor="middle">⚡</text>`, c.x, c.y, c.x, c.y+4)
+			fmt.Fprintf(&b, `<circle cx="%.0f" cy="%.0f" r="11" class="ev-err"/><use href="#i-zap" x="%.0f" y="%.0f" width="12" height="12" class="err-mark"/>`, c.x, c.y, c.x-6, c.y-6)
 			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="node-err">%s</text>`, c.x+15, c.y+16, html.EscapeString(n.ErrorCode))
 		default:
 			fmt.Fprintf(&b, `<rect x="%.0f" y="%.0f" width="%d" height="%d" rx="8" class="task"/>`, c.x-taskW/2, c.y-taskH/2, taskW, taskH)
 			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="task-label" text-anchor="middle">%s</text>`, c.x, c.y-4, html.EscapeString(n.Label))
 			if ikey != "" {
-				fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="task-intent" text-anchor="middle">⟨%s⟩</text>`, c.x, c.y+13, html.EscapeString(ikey))
+				fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="task-intent" text-anchor="middle">%s</text>`, c.x, c.y+13, html.EscapeString(ikey))
 			}
 			if n.Type == "userTask" {
 				fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" class="task-kind">user</text>`, c.x-taskW/2+6, c.y-taskH/2+11)

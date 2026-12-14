@@ -1,0 +1,71 @@
+{{/* ------------------------------------------------------------ wireframe */}}
+{{define "wireframe"}}{{$pg := .}}{{with .WF}}{{range .Wireframes}}{{$wf := .}}
+<div class="wf">
+  <div class="wf-head">
+    <button type="button" class="wf-title {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}}>{{template "i" "smartphone"}}<b>{{.Name}}</b><code>{{.Key}}</code></button>
+    {{template "pill" .Status}}{{if .Locked}}<span class="meta">{{template "i" "lock"}}Locked</span>{{end}}
+    {{if .StaleCount}}<span class="pill st-stale">{{template "i" "triangle-alert"}}{{.StaleCount}} stale {{plural .StaleCount "screen" "screens"}}</span>{{end}}
+    <span class="pill {{.BadgeClass}}">{{.Badge}}</span>
+    <span class="spacer"></span>
+    {{if .CanRegenerate}}<button class="btn btn-sm btn-ai" type="button" data-indicator:busy data-attr:disabled="$busy" data-on:click="@post('{{.RegenURL}}')">{{template "i" "refresh-cw"}}Regenerate stale screens</button>{{end}}
+    {{if .CanValidate}}{{if .StaleCount}}<span class="muted small">Regenerate stale screens before validating</span>{{else}}<button class="btn btn-sm" type="button" data-on:click="@post('{{vurl "wireframe" .ID}}')">{{template "i" "shield-check"}}Validate and lock</button>{{end}}{{end}}
+  </div>
+  <div class="ichip-rail" aria-label="Intents used by this wireframe">{{range .Intents}}<span class="ichip" data-ikey="{{.Key}}" title="{{.Name}}"><i class="sdot {{statusClass .Status}}"></i>{{.Key}}{{if .Locked}}{{template "i" "lock"}}{{end}}</span>{{end}}</div>
+  <div class="wf-body">
+    <section class="proto-col" aria-label="Clickable prototype">
+      <div class="proto-host" id="proto-{{.ID}}" data-ignore-morph data-proto-src="proto-src-{{.ID}}"></div>
+      <div class="proto-src" id="proto-src-{{.ID}}" hidden data-ver="{{$pg.ViewNum}}-{{$pg.Head}}-{{.StaleCount}}">
+        <div class="proto-controls">
+          <span class="proto-title">{{template "i" "play"}}Prototype</span>
+          <label class="proto-err">Simulate error <select data-proto-error aria-label="Simulate an error code"><option value="">none</option>{{range .ErrCodes}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+          <button class="icon-btn" type="button" data-proto-restart aria-label="Restart prototype">{{template "i" "rotate-ccw"}}</button>
+        </div>
+        <div class="device phone">
+          <div class="device-notch"></div>
+          <div class="proto-screens">
+          {{range $i, $s := .Proto}}<div class="pp {{if eq $i 0}}on{{end}}" data-screen="{{.ID}}" data-name="{{.Name}}" data-panchor="{{aProto .ID}}">
+            <div class="pp-bar"><b>{{.Name}}</b></div>
+            <div class="pp-body">
+            {{range .Comps}}{{if eq .Kind "field"}}<label class="pp-field"><span>{{.Label}}</span><input type="text" placeholder="{{.Hint}}" tabindex="-1"></label>
+            {{else if eq .Kind "list"}}<div class="pp-list"><span>{{.Label}}</span><i></i><i></i><i></i></div>
+            {{else if eq .Kind "action"}}<button type="button" class="pp-btn" data-pp-act data-intent="{{.IntentKey}}" data-node="{{.Node}}" data-entity="{{.Entity}}" data-from="{{.From}}" data-to="{{.To}}" data-success="{{.Success}}" data-success-name="{{.SuccessName}}" data-errors="{{.Errors}}">{{.Label}}</button>
+            {{else if eq .Kind "nav"}}<button type="button" class="pp-btn ghost" data-pp-nav data-target="{{.Target}}">{{.Label}}</button>
+            {{else}}<div class="pp-display">{{.Label}}</div>{{end}}{{end}}
+            </div>
+            <div class="pp-msg" hidden></div>
+          </div>{{end}}
+          </div>
+        </div>
+        <div class="proto-status">
+          <div class="ps-row"><span class="muted">Intent</span><code class="ps-intent">none yet</code></div>
+          <div class="ps-row"><span class="muted">BPMN task</span><span class="ps-node">none yet</span></div>
+          <div class="ps-row"><span class="muted">State</span><span class="ps-state"><span class="pill pill-muted ps-from">Click an action in the phone</span></span></div>
+        </div>
+      </div>
+    </section>
+    <section class="frames" aria-label="Screens">
+      {{range .Screens}}<article class="frame {{if eq .Status "stale"}}is-stale{{end}} {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}} tabindex="0" role="button" aria-label="Screen {{.Name}}">
+        <header class="frame-head"><b>{{.Name}}</b><span class="muted">{{join .Roles ", "}}</span><span class="spacer"></span>{{if eq .Status "stale"}}<span class="pill st-stale">{{template "i" "triangle-alert"}}Stale</span>{{else}}{{template "pill" .Status}}{{end}}</header>
+        {{if .Viewers}}<div class="viewers">{{template "viewers" .Viewers}} this screen</div>{{end}}
+        <div class="device mini">
+          {{range .Comps}}<div class="wc wc-{{.Kind}}" data-anchor="{{aComp .ID}}">
+            {{if eq .Kind "field"}}<span class="wc-label">{{.Label}}</span><span class="wc-input">{{.Hint}}</span><code class="bind">{{.Binding}}</code>
+            {{else if eq .Kind "list"}}<span class="wc-label">{{.Label}}</span><span class="wc-rows"><i></i><i></i></span><code class="bind">{{.Binding}}</code>{{if .Hint}}<span class="muted small">{{.Hint}}</span>{{end}}
+            {{else if eq .Kind "action"}}<span class="wc-btn">{{.Label}}</span><code class="bind">{{.IntentKey}}</code>
+              <span class="routes">{{if .OnSuccess}}<span class="route ok">{{template "i" "corner-down-left"}}{{.OnSuccess}}</span>{{end}}{{range .OnError}}<span class="route err" title="{{.V}}">{{template "i" "zap"}}{{.K}}</span>{{end}}</span>
+            {{else if eq .Kind "nav"}}<span class="wc-btn ghost">{{.Label}}</span><span class="route">{{template "i" "arrow-right"}}{{.Target}}</span>
+            {{else}}<span class="wc-label">{{.Label}}</span>{{end}}
+          </div>{{end}}
+        </div>
+        <footer class="frame-foot"><span>States: {{join .States ", "}}</span>{{if .FlowNodes}}<span>Realises {{join .FlowNodes ", "}}</span>{{end}}</footer>
+      </article>{{end}}
+    </section>
+  </div>
+  <div class="wf-foot">
+    {{range .Journeys}}<div class="journey">{{template "i" "link"}}<b>{{.Name}}</b><span class="muted">follows flow</span><code>{{.Flow}}</code><ol>{{range .Steps}}<li>{{.}}</li>{{end}}</ol></div>{{end}}
+    {{if .Errors}}<ul class="errors">{{range .Errors}}<li>{{.}}</li>{{end}}</ul>{{else}}<div class="meta good">{{template "i" "circle-check"}}ValidateWireframe passes: actions map to intents, bound fields exist, roles match, every error is handled</div>{{end}}
+    {{if .Amb}}<div class="amb-inline">{{template "i" "circle-help"}}{{range .Amb}}<span>{{if .Target}}{{.Target}}: {{end}}{{.Text}}</span>{{end}}</div>{{end}}
+  </div>
+</div>
+{{end}}{{end}}{{end}}
+

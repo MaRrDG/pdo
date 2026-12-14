@@ -36,7 +36,10 @@ func TestFlowSVGEscapesIntentKeys(t *testing.T) {
 	f := &domain.BpmnFlow{ID: "f", Key: "f", Lanes: []domain.Lane{{ID: "l", Name: "L"}},
 		Nodes: []domain.Node{{ID: "n", Type: "task", Label: "T", LaneID: "l", IntentID: "i"}}}
 	s := &domain.Snapshot{Intents: map[string]*domain.Intent{"i": {ID: "i", Key: `a'b`}}}
-	svg := string(renderFlowSVG(f, s, "", `/p/acme/presence?tab=x'y`))
+	tgt := func(n domain.Node) *TargetVM {
+		return &TargetVM{Sel: s.Intents[n.IntentID].Key, Label: s.Intents[n.IntentID].Key}
+	}
+	svg := string(renderFlowSVG(f, s, "", tgt))
 	if strings.Contains(svg, `'a'b'`) || strings.Contains(svg, `x'y'`) {
 		t.Fatalf("raw quote inside expression: %s", svg)
 	}

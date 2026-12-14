@@ -31,11 +31,11 @@ type PresVM struct {
 }
 
 type StepVM struct {
-	Key, Label, Href string
-	Active           bool
-	Dots             []PresVM
-	Badge            int
-	Mine             int
+	Key, Label, Href, Icon string
+	Active                 bool
+	Dots                   []PresVM
+	Badge                  int
+	Mine                   int
 }
 
 type VersionVM struct {
@@ -69,6 +69,9 @@ type Page struct {
 	Focus       string
 	BranchKey   string
 	Signals     string
+	Palette     []CmdGroupVM
+	SimOn       bool
+	TraceJSON   template.JS
 
 	Brief     *BriefVM
 	Plan      *PlanVM
@@ -93,27 +96,25 @@ type pageCtx struct {
 	pres  []realtime.Presence
 }
 
-var stepDefs = []struct{ Key, Label string }{
-	{"brief", "Brief (v0)"}, {"plan", "Plan"}, {"intents", "Intents & BPMN"}, {"wireframe", "Wireframe"}, {"approvals", "Approvals"}, {"export", "Export"},
+var stepDefs = []struct{ Key, Label, Icon string }{
+	{"brief", "Brief", "book-open"}, {"plan", "Plan", "kanban"}, {"intents", "Intents & BPMN", "workflow"},
+	{"wireframe", "Wireframe", "smartphone"}, {"approvals", "Approvals", "git-pull-request"}, {"export", "Export", "package"},
 }
 
-var viewTitles = map[string]string{"brief": "Brief · v0 baseline", "plan": "Plan · branches & phases", "intents": "Intents & BPMN",
-	"wireframe": "Functional wireframe", "approvals": "Approvals", "export": "Export · pdo.package/v0.1", "history": "Version history"}
+var viewTitles = map[string]string{"brief": "Brief", "plan": "Plan", "intents": "Intents & BPMN",
+	"wireframe": "Wireframe", "approvals": "Approvals", "export": "Export", "history": "History"}
 
 func (s *Server) presVM(e realtime.Presence, me string) PresVM {
 	view := viewTitles[e.View]
-	if i := strings.Index(view, " ·"); i > 0 {
-		view = view[:i]
-	}
 	verb := "viewing"
 	if e.Typing {
 		verb = "editing"
 	}
 	where := view
 	if e.Focus != "" {
-		where += " · " + verb + " " + e.Focus
+		where += ", " + verb + " " + e.Focus
 	} else if e.BranchKey != "" {
-		where += " · " + e.BranchKey
+		where += ", " + e.BranchKey
 	}
 	return PresVM{Name: e.Name, Initials: e.Initials, Color: e.Color, Role: e.Role, Where: where, Verb: verb, Focus: e.Focus, Typing: e.Typing, IsMe: e.UserID == me}
 }
@@ -168,7 +169,7 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 		c.focus = e.Focus
 	}
 	pg := &Page{P: p, Project: s.app.Project(), View: view, Title: viewTitles[view], Tab: tab, Head: head.Number, ViewNum: ver.Number,
-		ReadOnly: ver.ID != head.ID, Focus: c.focus, BranchKey: q.Get("branch")}
+		ReadOnly: ver.ID != head.ID, Focus: c.focus, BranchKey: q.Get("branch"), SimOn: s.sim.Enabled()}
 	pg.Me = UserVM{ID: user.ID, Name: user.Name, Initials: user.Initials, Color: user.Color, Title: user.Title, RoleName: s.app.RoleName(user.ID)}
 	for _, u := range s.app.Users() {
 		pg.Users = append(pg.Users, UserVM{ID: u.ID, Name: u.Name, Initials: u.Initials, Color: u.Color, Title: u.Title, RoleName: s.app.RoleName(u.ID), Active: u.ID == user.ID})
@@ -210,7 +211,7 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 	}
 	for _, sd := range stepDefs {
 		key := sd.Key
-		st := StepVM{Key: key, Label: sd.Label, Href: s.hrefFor(key, q, nil), Active: key == view,
+		st := StepVM{Key: key, Label: sd.Label, Icon: sd.Icon, Href: s.hrefFor(key, q, nil), Active: key == view,
 			Dots: s.others(c, func(e realtime.Presence) bool { return e.View == key })}
 		if key == "approvals" {
 			st.Badge = pg.OpenCRs
@@ -218,7 +219,7 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 		}
 		pg.Steps = append(pg.Steps, st)
 	}
-	pg.HistoryStep = StepVM{Key: "history", Label: "Version history", Href: s.hrefFor("history", q, nil), Active: view == "history",
+	pg.HistoryStep = StepVM{Key: "history", Label: "History", Icon: "history", Href: s.hrefFor("history", q, nil), Active: view == "history",
 		Dots: s.others(c, func(e realtime.Presence) bool { return e.View == "history" })}
 
 	switch view {
@@ -240,14 +241,16 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 	if !pg.ReadOnly {
 		switch view {
 		case "plan":
-			pg.Agent = s.agentVM(c, "discovery-plan", "Propose a plan for event sign-ups (REQ-010).", "")
+			pg.Agent = s.agentVM(c, "discovery-plan", agentPrompt["discovery-plan"], "")
 		case "intents":
 			pg.Agent = s.agentVM(c, "intents-bpmn", seed.DemoPrompt, pg.BranchKey)
 		case "wireframe":
-			pg.Agent = s.agentVM(c, "wireframe", "Regenerate stale screens", pg.BranchKey)
+			pg.Agent = s.agentVM(c, "wireframe", agentPrompt["wireframe"], pg.BranchKey)
 		}
 	}
-	sig := map[string]any{"sel": c.focus, "req": "", "comment": ""}
+	pg.Palette = s.paletteVM(c, pg)
+	pg.TraceJSON = s.traceJSON()
+	sig := map[string]any{"sel": c.focus, "req": "", "comment": "", "tgt": "", "anc": "", "flag": "", "ask": ""}
 	if pg.Agent != nil {
 		sig["prompt"] = pg.Agent.Prompt
 		sig["reason"] = pg.Agent.Reason
@@ -261,13 +264,19 @@ func (s *Server) buildPage(user domain.User, view string, q url.Values, tab stri
 const MaxFocusLen = 80
 
 // knownFocus returns f only if it names something that exists (intent key,
-// screen name, branch key, requirement key, CR id) and is short; else "".
+// screen name, branch key, flow key, requirement key, CR id) and is short;
+// else "".
 func knownFocus(f string, snap *domain.Snapshot, a *app.App) string {
 	if f == "" || len(f) > MaxFocusLen {
 		return ""
 	}
 	if snap.IntentByKey(f) != nil || snap.BranchByKey(f) != nil || snap.RequirementByKey(f) != nil {
 		return f
+	}
+	for _, fl := range snap.Flows {
+		if fl.Key == f {
+			return f
+		}
 	}
 	for _, w := range snap.Wireframes {
 		for _, sc := range w.Screens {
@@ -345,6 +354,55 @@ func slotID(prefix, key string) string {
 	return prefix + "-" + r.Replace(key)
 }
 
+func uniq(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- trace data
+
+type traceItem struct {
+	Key, Kind, Text, Before, Quote, After string
+}
+
+// traceJSON is the frozen v0 brief cut around each requirement's source span,
+// used by the read-only "Trace to v0" popover.
+func (s *Server) traceJSON() template.JS {
+	in := s.app.Input()
+	sn := s.app.Head().Snapshot
+	out := map[string]traceItem{}
+	for _, id := range sn.IDs(domain.TypeRequirement) {
+		r := sn.Requirements[id]
+		a, b := r.SourceSpan[0], r.SourceSpan[1]
+		if a < 0 || b > len(in.Brief) || b <= a {
+			continue
+		}
+		from, to := a-60, b+60
+		if from < 0 {
+			from = 0
+		}
+		if to > len(in.Brief) {
+			to = len(in.Brief)
+		}
+		for from > 0 && from < a && (in.Brief[from]&0xC0) == 0x80 {
+			from--
+		}
+		for to < len(in.Brief) && to > b && (in.Brief[to]&0xC0) == 0x80 {
+			to++
+		}
+		out[r.Key] = traceItem{Key: r.Key, Kind: r.Kind, Text: r.Text, Before: in.Brief[from:a], Quote: in.Brief[a:b], After: in.Brief[b:to]}
+	}
+	bs, _ := json.Marshal(out) // json escapes <, >, & so this is safe inside <script>
+	return template.JS(glyphs.Replace(string(bs)))
+}
+
 // ---------------------------------------------------------------- brief
 
 type Seg struct {
@@ -394,370 +452,6 @@ func (s *Server) briefVM(c *pageCtx) *BriefVM {
 	return vm
 }
 
-// ---------------------------------------------------------------- plan
-
-type PhaseVM struct {
-	Name, Goal, Status string
-	Intents            []string
-	Candidates         []string
-	Reqs               []string
-	Assumption         bool
-}
-
-type BranchVM struct {
-	ID, Key, Name, Desc, Status string
-	Depth                       int
-	Locked                      bool
-	LockReason                  string
-	Reqs                        []string
-	Phases                      []PhaseVM
-	Dots                        []PresVM
-	Slot                        string
-	CanValidate                 bool
-	Assumption                  bool
-}
-
-type AmbVM struct{ Branch, Text, Assumption string }
-
-type PlanVM struct {
-	Tree        []BranchVM
-	Ambiguities []AmbVM
-}
-
-func (s *Server) planVM(c *pageCtx) *PlanVM {
-	vm := &PlanVM{}
-	sn := c.snap
-	for _, b := range sn.SortedBranches() {
-		bv := BranchVM{ID: b.ID, Key: b.Key, Name: b.Name, Desc: b.Description, Status: string(b.Status), Depth: sn.BranchDepth(b.ID),
-			Reqs: reqKeys(sn, b.Trace.RequirementIDs), Slot: slotID("pb", b.Key), Assumption: b.Trace.Assumption}
-		key := b.Key
-		bv.Dots = s.others(c, func(e realtime.Presence) bool { return e.BranchKey == key })
-		if l := lockOf(sn, domain.TypeBranch, b.ID); l != nil {
-			bv.Locked = true
-			bv.LockReason = l.Reason
-		}
-		if b.ParentID == "" && b.Status != domain.StatusValidated && c.ver.ID == c.head.ID {
-			op := domain.Op{Kind: domain.OpTransition, EntityType: domain.TypeBranch, EntityID: b.ID, Path: "/status", Before: domain.MustJSON(b.Status), After: domain.MustJSON(domain.StatusValidated)}
-			bv.CanValidate = policy.Evaluate(c.p, op, sn, s.app.Perms()).Effect == policy.Allow && len(s.phasesOf(sn, b.ID)) > 0
-		}
-		for _, ph := range s.phasesOf(sn, b.ID) {
-			pv := PhaseVM{Name: ph.Name, Goal: ph.Goal, Status: string(ph.Status), Candidates: ph.Candidates, Reqs: reqKeys(sn, ph.Trace.RequirementIDs), Assumption: ph.Trace.Assumption}
-			for _, iid := range ph.IntentIDs {
-				if it, ok := sn.Intents[iid]; ok {
-					pv.Intents = append(pv.Intents, it.Key)
-				}
-			}
-			bv.Phases = append(bv.Phases, pv)
-		}
-		for _, a := range b.Ambiguities {
-			vm.Ambiguities = append(vm.Ambiguities, AmbVM{Branch: b.Key, Text: a.Text, Assumption: a.Assumption})
-		}
-		vm.Tree = append(vm.Tree, bv)
-	}
-	return vm
-}
-
-func (s *Server) phasesOf(sn *domain.Snapshot, branchID string) []*domain.Phase {
-	var out []*domain.Phase
-	for _, id := range sn.IDs(domain.TypePhase) {
-		if ph := sn.Phases[id]; ph.BranchID == branchID {
-			out = append(out, ph)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Order < out[j].Order })
-	return out
-}
-
-// ---------------------------------------------------------------- intents
-
-type FieldVM struct {
-	Name, Type, Constraints string
-	Required                bool
-}
-
-type IntentCardVM struct {
-	ID, Key, Name, Desc, Status string
-	Locked                      bool
-	Input, Output               []FieldVM
-	Errors                      []domain.ErrorSpec
-	Roles, Reqs, Pre, Emits     []string
-	Effects                     []string
-	Viewers                     []PresVM
-	Badge, BadgeClass           string
-	CanValidate, Selected       bool
-	Slot                        string
-	Branch                      string
-}
-
-type BranchNavVM struct {
-	Key, Name, Href string
-	Depth, Count    int
-	Active          bool
-	Dots            []PresVM
-	Slot            string
-}
-
-type FlowVM struct {
-	ID, Key, Name, Status string
-	Locked, CanValidate   bool
-	SVG                   template.HTML
-	Errors                []string
-	Lanes                 []string
-}
-
-type IntentsVM struct {
-	Nav    []BranchNavVM
-	Branch string
-	Cards  []IntentCardVM
-	Flows  []FlowVM
-}
-
-func fieldVMs(fs []domain.FieldSpec) []FieldVM {
-	var out []FieldVM
-	for _, f := range fs {
-		fv := FieldVM{Name: f.Name, Type: f.Type, Required: f.Required}
-		var parts []string
-		keys := make([]string, 0, len(f.Constraints))
-		for k := range f.Constraints {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			parts = append(parts, fmt.Sprintf("%s %v", k, f.Constraints[k]))
-		}
-		if len(f.EnumValues) > 0 {
-			parts = append(parts, "("+strings.Join(f.EnumValues, ", ")+")")
-		}
-		if f.RefEntity != "" {
-			parts = append(parts, "→ "+f.RefEntity)
-		}
-		fv.Constraints = strings.Join(parts, " · ")
-		out = append(out, fv)
-	}
-	return out
-}
-
-// editBadge tells the viewer what an edit to this entity would do for them.
-func (s *Server) editBadge(c *pageCtx, entityType, id string) (string, string) {
-	op := domain.Op{Kind: domain.OpUpdate, EntityType: entityType, EntityID: id, Path: "/description"}
-	d := policy.Evaluate(c.p, op, c.snap, s.app.Perms())
-	switch d.Effect {
-	case policy.Allow:
-		if d.LockOverride {
-			return "Locked · you may override", "chip-warn"
-		}
-		return "You can edit", "chip-ok"
-	case policy.RequireApproval:
-		return "Edits need approval: " + d.Reasons[0].Code, "chip-amber"
-	}
-	return "Read only", "chip-muted"
-}
-
-func (s *Server) intentsVM(c *pageCtx, pg *Page) *IntentsVM {
-	sn := c.snap
-	branchKey := c.q.Get("branch")
-	if branchKey == "" || sn.BranchByKey(branchKey) == nil {
-		branchKey = "social.posts"
-	}
-	pg.BranchKey = branchKey
-	sel := sn.BranchByKey(branchKey)
-	vm := &IntentsVM{Branch: branchKey}
-	for _, b := range sn.SortedBranches() {
-		n := 0
-		for _, it := range sn.Intents {
-			if sn.IsBranchWithin(it.BranchID, b.ID) {
-				n++
-			}
-		}
-		key := b.Key
-		vm.Nav = append(vm.Nav, BranchNavVM{Key: b.Key, Name: b.Name, Depth: sn.BranchDepth(b.ID), Count: n, Active: b.Key == branchKey,
-			Href: s.hrefFor("intents", c.q, map[string]string{"branch": b.Key, "focus": ""}), Slot: slotID("ib", b.Key),
-			Dots: s.others(c, func(e realtime.Presence) bool { return e.BranchKey == key })})
-	}
-	if sel == nil {
-		return vm
-	}
-	for _, id := range sn.IDs(domain.TypeIntent) {
-		it := sn.Intents[id]
-		if !sn.IsBranchWithin(it.BranchID, sel.ID) {
-			continue
-		}
-		key := it.Key
-		card := IntentCardVM{ID: it.ID, Key: it.Key, Name: it.Name, Desc: it.Description, Status: string(it.Status),
-			Input: fieldVMs(it.Input), Output: fieldVMs(it.Output), Errors: it.Errors, Roles: roleKeys(sn, it.AllowedActorRoles),
-			Reqs: reqKeys(sn, it.Trace.RequirementIDs), Pre: it.Preconditions, Emits: it.Emits, Selected: it.Key == c.focus,
-			Slot: slotID("ic", it.Key), Branch: sn.Branches[it.BranchID].Key}
-		for _, e := range it.Effects {
-			card.Effects = append(card.Effects, fmt.Sprintf("%s: %s → %s", e.Entity, e.From, e.To))
-		}
-		card.Locked = lockOf(sn, domain.TypeIntent, it.ID) != nil
-		card.Badge, card.BadgeClass = s.editBadge(c, domain.TypeIntent, it.ID)
-		card.Viewers = s.others(c, func(e realtime.Presence) bool { return e.Focus == key })
-		if c.ver.ID == c.head.ID && it.Status != domain.StatusValidated {
-			op := domain.Op{Kind: domain.OpTransition, EntityType: domain.TypeIntent, EntityID: it.ID, Path: "/status", Before: domain.MustJSON(it.Status), After: domain.MustJSON(domain.StatusValidated)}
-			card.CanValidate = policy.Evaluate(c.p, op, sn, s.app.Perms()).Effect == policy.Allow
-		}
-		vm.Cards = append(vm.Cards, card)
-	}
-	for _, id := range sn.IDs(domain.TypeFlow) {
-		f := sn.Flows[id]
-		if !sn.IsBranchWithin(f.BranchID, sel.ID) && !sn.IsBranchWithin(sel.ID, f.BranchID) {
-			continue
-		}
-		fv := FlowVM{ID: f.ID, Key: f.Key, Name: f.Name, Status: string(f.Status), Locked: lockOf(sn, domain.TypeFlow, f.ID) != nil,
-			SVG: renderFlowSVG(f, sn, c.focus, pg.PresenceURL)}
-		for _, e := range domain.ValidateFlow(f, sn) {
-			fv.Errors = append(fv.Errors, e.Error())
-		}
-		if c.ver.ID == c.head.ID && f.Status != domain.StatusValidated {
-			op := domain.Op{Kind: domain.OpTransition, EntityType: domain.TypeFlow, EntityID: f.ID, Path: "/status", Before: domain.MustJSON(f.Status), After: domain.MustJSON(domain.StatusValidated)}
-			fv.CanValidate = policy.Evaluate(c.p, op, sn, s.app.Perms()).Effect == policy.Allow
-		}
-		vm.Flows = append(vm.Flows, fv)
-	}
-	return vm
-}
-
-// ---------------------------------------------------------------- wireframe
-
-type KV struct{ K, V string }
-
-type CompVM struct {
-	Kind, Label, Hint, Binding, IntentKey, OnSuccess, Target string
-	OnError                                                  []KV
-	Roles                                                    []string
-	Changed                                                  bool
-}
-
-type ScreenVM struct {
-	Key, Name, Status string
-	Roles, States     []string
-	FlowNodes         []string
-	Comps             []CompVM
-	Viewers           []PresVM
-	Selected          bool
-}
-
-type JourneyVM struct {
-	Name, Flow string
-	Steps      []string
-}
-
-type WFVM struct {
-	ID, Key, Name, Status, Branch string
-	Locked, CanValidate           bool
-	Screens                       []ScreenVM
-	Journeys                      []JourneyVM
-	StaleCount                    int
-	Errors                        []string
-	Badge, BadgeClass             string
-}
-
-type WireframePageVM struct {
-	Wireframes []WFVM
-}
-
-func (s *Server) wireframeVM(c *pageCtx) *WireframePageVM {
-	sn := c.snap
-	vm := &WireframePageVM{}
-	ik := func(id string) string {
-		if it, ok := sn.Intents[id]; ok {
-			return it.Key
-		}
-		return id
-	}
-	for _, id := range sn.IDs(domain.TypeWireframe) {
-		w := sn.Wireframes[id]
-		wv := WFVM{ID: w.ID, Key: w.Key, Name: w.Name, Status: string(w.Status), Branch: sn.Branches[w.BranchID].Key, Locked: lockOf(sn, domain.TypeWireframe, w.ID) != nil}
-		wv.Badge, wv.BadgeClass = s.editBadge(c, domain.TypeWireframe, w.ID)
-		scName := map[string]string{}
-		for _, sc := range w.Screens {
-			scName[sc.ID] = sc.Name
-		}
-		route := func(v string) string {
-			if n, ok := scName[v]; ok {
-				return "→ " + n
-			}
-			return v
-		}
-		for _, sc := range w.Screens {
-			key := sc.Name
-			sv := ScreenVM{Key: sc.Key, Name: sc.Name, Status: string(sc.Status), Roles: roleKeys(sn, sc.ActorRoleIDs), States: sc.States,
-				Selected: c.focus == sc.Name, Viewers: s.others(c, func(e realtime.Presence) bool { return e.Focus == key })}
-			if sc.Status == domain.StatusStale {
-				wv.StaleCount++
-			}
-			if f := firstFlow(sn, w); f != nil {
-				for _, nid := range sc.FlowNodeIDs {
-					if n, ok := f.Node(nid); ok {
-						sv.FlowNodes = append(sv.FlowNodes, n.Label)
-					}
-				}
-			}
-			for _, cp := range sc.Components {
-				cv := CompVM{Kind: cp.Kind, Label: cp.Label, Hint: cp.Hint, Roles: roleKeys(sn, cp.ActorRoleIDs)}
-				if cp.Bind != nil {
-					short := ik(cp.Bind.IntentID)
-					if i := strings.LastIndex(short, "."); i >= 0 {
-						short = short[i+1:]
-					}
-					cv.Binding = short + "." + cp.Bind.Side + "." + cp.Bind.Field
-					if cp.Kind == "list" {
-						cv.Binding = ik(cp.Bind.IntentID) + " → " + cp.Bind.Field + "[]"
-					}
-				}
-				if cp.IntentID != "" {
-					cv.IntentKey = ik(cp.IntentID)
-				}
-				if cp.OnSuccess != "" {
-					cv.OnSuccess = route(cp.OnSuccess)
-				}
-				if cp.Target != "" {
-					cv.Target = route(cp.Target)
-				}
-				keys := make([]string, 0, len(cp.OnError))
-				for k := range cp.OnError {
-					keys = append(keys, k)
-				}
-				sort.Strings(keys)
-				for _, k := range keys {
-					cv.OnError = append(cv.OnError, KV{k, route(cp.OnError[k])})
-				}
-				sv.Comps = append(sv.Comps, cv)
-			}
-			wv.Screens = append(wv.Screens, sv)
-		}
-		for _, j := range w.Journeys {
-			jv := JourneyVM{Name: j.Name}
-			if f, ok := sn.Flows[j.FlowID]; ok {
-				jv.Flow = f.Key
-			}
-			for _, st := range j.Steps {
-				jv.Steps = append(jv.Steps, scName[st])
-			}
-			wv.Journeys = append(wv.Journeys, jv)
-		}
-		for _, e := range domain.ValidateWireframe(w, sn) {
-			wv.Errors = append(wv.Errors, e.Error())
-		}
-		if c.ver.ID == c.head.ID && w.Status != domain.StatusValidated {
-			op := domain.Op{Kind: domain.OpTransition, EntityType: domain.TypeWireframe, EntityID: w.ID, Path: "/status", Before: domain.MustJSON(w.Status), After: domain.MustJSON(domain.StatusValidated)}
-			wv.CanValidate = policy.Evaluate(c.p, op, sn, s.app.Perms()).Effect == policy.Allow
-		}
-		vm.Wireframes = append(vm.Wireframes, wv)
-	}
-	return vm
-}
-
-func firstFlow(sn *domain.Snapshot, w *domain.Wireframe) *domain.BpmnFlow {
-	for _, j := range w.Journeys {
-		if f, ok := sn.Flows[j.FlowID]; ok {
-			return f
-		}
-	}
-	return nil
-}
-
 // ---------------------------------------------------------------- diff rows
 
 type DiffRow struct {
@@ -772,22 +466,28 @@ func diffRows(sn *domain.Snapshot, ops []domain.Op, decs []policy.Decision) []Di
 		r := DiffRow{Kind: op.Kind, Entity: op.EntityType + " " + sn.EntityKey(op.EntityType, op.EntityID), Path: op.Path,
 			Before: domain.Short(op.Before), After: domain.Short(op.After), Agent: op.OriginAgent, Derived: op.Derived}
 		if op.Path == "" && (op.Kind == domain.OpAdd || op.Kind == domain.OpLock) {
-			r.Before = "∅"
+			r.Before = ""
 			r.After = summarize(op.After)
 		}
 		if op.Path == "" && (op.Kind == domain.OpRemove || op.Kind == domain.OpUnlock) {
 			r.Before = summarize(op.Before)
-			r.After = "∅"
+			r.After = ""
+		}
+		if r.Before == "∅" {
+			r.Before = ""
+		}
+		if r.After == "∅" {
+			r.After = ""
 		}
 		if i < len(decs) {
 			r.Decision = decs[i].Label()
 			switch decs[i].Effect {
 			case policy.Allow:
-				r.DecisionClass = "chip-ok"
+				r.DecisionClass = "pill-ok"
 			case policy.RequireApproval:
-				r.DecisionClass = "chip-amber"
+				r.DecisionClass = "pill-amber"
 			default:
-				r.DecisionClass = "chip-deny"
+				r.DecisionClass = "pill-deny"
 			}
 		}
 		out = append(out, r)
@@ -800,7 +500,7 @@ func summarize(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &probe) != nil {
 		return domain.Short(raw)
 	}
-	for _, k := range []string{"key", "name", "target_id", "id"} {
+	for _, k := range []string{"key", "name", "target_id", "id", "text"} {
 		if v, ok := probe[k].(string); ok {
 			return fmt.Sprintf("{%s: %s, …}", k, v)
 		}
@@ -893,35 +593,13 @@ func (s *Server) approvalsVM(c *pageCtx) *ApprovalsVM {
 		Diff: diffRows(sn, cr.ChangeSet.Ops, nil)}
 	seenBlock := map[string]bool{}
 	for _, r := range cr.BlockedBy {
-		line := fmt.Sprintf("%s · %s — %s", r.Code, r.Target, r.Detail)
+		line := fmt.Sprintf("%s on %s: %s", r.Code, r.Target, r.Detail)
 		if !seenBlock[line] {
 			seenBlock[line] = true
 			d.BlockedBy = append(d.BlockedBy, line)
 		}
 	}
-	for _, f := range cr.Impact.Flows {
-		state := "still valid"
-		if f.Stale {
-			state = "STALE"
-		}
-		if f.Kind == "now_invalid" {
-			state = "now invalid"
-		}
-		d.ImpactFlows = append(d.ImpactFlows, fmt.Sprintf("flow %s: node %s — references changed intent (%s)", f.FlowKey, quoteList(f.NodeLabels), state))
-	}
-	for _, sc := range cr.Impact.Screens {
-		state := "references changed intent"
-		if sc.Stale {
-			state = "STALE"
-		}
-		d.ImpactScreens = append(d.ImpactScreens, fmt.Sprintf("screen %q — %s: %s", sc.ScreenName, state, strings.Join(sc.Reasons, "; ")))
-	}
-	for _, ph := range cr.Impact.Phases {
-		d.ImpactPhases = append(d.ImpactPhases, fmt.Sprintf("phase %s — %s", ph.Name, strings.ReplaceAll(ph.Kind, "_", " ")))
-	}
-	for _, e := range cr.Impact.ValidationErrorsAfterApply {
-		d.ImpactErrors = append(d.ImpactErrors, e.Error())
-	}
+	d.ImpactFlows, d.ImpactScreens, d.ImpactPhases, d.ImpactErrors = impactLines(cr.Impact)
 	for _, id := range cr.Trace.RequirementIDs {
 		if r, ok := sn.Requirements[id]; ok {
 			d.Trace = append(d.Trace, ReqVM{Key: r.Key, Text: r.Text, Kind: r.Kind})
@@ -932,7 +610,7 @@ func (s *Server) approvalsVM(c *pageCtx) *ApprovalsVM {
 		if dec.Comment != "" {
 			line += ": " + dec.Comment
 		}
-		d.Decisions = append(d.Decisions, line+" · "+dec.At.Format("15:04:05"))
+		d.Decisions = append(d.Decisions, line+" at "+dec.At.Format("15:04:05"))
 	}
 	if cr.Status == domain.CRProposed {
 		dec := s.app.CanDecideCR(c.p, cr)
@@ -971,6 +649,7 @@ type ExportVM struct {
 	Last               *app.ExportResult
 	LastBy             string
 	Counts             string
+	Failing            []string
 }
 
 func (s *Server) exportVM(c *pageCtx) *ExportVM {
@@ -978,20 +657,25 @@ func (s *Server) exportVM(c *pageCtx) *ExportVM {
 	rd := policy.Has(c.p, s.app.Perms(), policy.Read, policy.StageExport, domain.Target{Stage: policy.StageExport, ProjectLevel: true}, c.head.Snapshot)
 	vm.CanRead = rd
 	if !rd {
-		vm.WhyNot = "NO_ACCESS: your role has no access to the export stage"
+		vm.WhyNot = "Your role has no access to the export stage"
 		return vm
 	}
 	d := s.app.Decide(c.p, domain.Op{Kind: domain.OpExport, EntityType: domain.TypeProject, EntityID: s.app.Project().ID})
 	vm.CanExport = d.Effect == policy.Allow
 	if !vm.CanExport && len(d.Reasons) > 0 {
-		vm.WhyNot = d.Reasons[0].Code + ": " + d.Reasons[0].Detail
+		vm.WhyNot = humanReason(d.Reasons)
 	}
 	pkg := s.app.PreviewExport()
 	vm.Checks = pkg.Checks.Results
 	vm.Passed = pkg.Checks.Passed
 	vm.Scope = pkg.Scope.Branches
 	vm.Excluded = pkg.Scope.Excluded
-	vm.Counts = fmt.Sprintf("%d branches · %d phases · %d intents · %d flows · %d wireframes", len(pkg.Branches), len(pkg.Phases), len(pkg.Intents), len(pkg.Flows), len(pkg.Wireframes))
+	for _, r := range pkg.Checks.Results {
+		if r.Status == "fail" {
+			vm.Failing = append(vm.Failing, r.Code)
+		}
+	}
+	vm.Counts = fmt.Sprintf("%d branches, %d phases, %d intents, %d flows, %d wireframes", len(pkg.Branches), len(pkg.Phases), len(pkg.Intents), len(pkg.Flows), len(pkg.Wireframes))
 	if last := s.app.LastExport(); last != nil {
 		vm.Last = last
 		vm.LastBy = s.app.UserName(last.By)
@@ -1025,12 +709,11 @@ func (s *Server) historyVM(c *pageCtx) *HistoryVM {
 			base = vs[i-1].Snapshot
 		}
 		ref := v.Snapshot
-		_ = base
-		row := VersionRowVM{Number: v.Number, Author: s.app.UserName(v.Author), Reason: v.Reason, Origin: v.Origin, CR: v.ChangeRequestID, Via: v.ViaAgent,
+		row := VersionRowVM{Number: v.Number, Author: s.app.UserName(v.Author), Reason: v.Reason, Origin: strings.ReplaceAll(v.Origin, "_", " "), CR: v.ChangeRequestID, Via: v.ViaAgent,
 			At: v.CreatedAt.Format("2 Jan 15:04"), LockOverride: v.LockOverride, IsHead: v.ID == c.head.ID,
 			Href: s.hrefFor("brief", url.Values{}, map[string]string{"v": strconv.Itoa(v.Number)}), Reqs: reqKeys(ref, v.Trace.RequirementIDs)}
 		if v.Number == 0 {
-			row.Diff = []DiffRow{{Kind: "baseline", Entity: "input " + s.app.Input().ID, Before: "∅", After: "frozen brief + goals (" + s.app.Input().ContentHash[:19] + "…)"}}
+			row.Diff = []DiffRow{{Kind: "baseline", Entity: "input " + s.app.Input().ID, After: "frozen brief and goals (" + s.app.Input().ContentHash[:19] + "…)"}}
 		} else {
 			// keys resolve against the new snapshot (adds) or the old one (removes)
 			rows := diffRows(ref, v.ChangeSet.Ops, nil)
@@ -1046,19 +729,19 @@ func (s *Server) historyVM(c *pageCtx) *HistoryVM {
 	au := s.app.Audit()
 	for i := len(au) - 1; i >= 0 && len(vm.Audit) < 30; i-- {
 		e := au[i]
-		line := fmt.Sprintf("%s · %s · %s %s", e.At.Format("15:04:05"), s.app.UserName(e.Actor), e.Action, e.Target)
+		line := fmt.Sprintf("%s  %s %s %s", e.At.Format("15:04:05"), s.app.UserName(e.Actor), e.Action, e.Target)
 		if e.ViaAgent != "" {
 			line += " (via " + e.ViaAgent + ")"
 		}
 		if e.Detail != "" {
-			line += " — " + e.Detail
+			line += ": " + e.Detail
 		}
 		vm.Audit = append(vm.Audit, line)
 	}
 	return vm
 }
 
-// ---------------------------------------------------------------- agent panel
+// ---------------------------------------------------------------- agent composer & overlay
 
 type AgentVM struct {
 	Name, Title, Role, Stage, Prompt, Reason, RunURL string
@@ -1066,12 +749,17 @@ type AgentVM struct {
 	Permissions                                      string
 	Draft                                            *DraftVM
 	Branch                                           string
+	CanPropose                                       bool
+	WhyNot                                           string
 }
 
 type DraftVM struct {
 	ID, Rationale, CommitURL, DiscardURL, Combined, CombinedClass, Source string
 	Rows                                                                  []DiffRow
 	Ambiguities                                                           []string
+	Action                                                                ActionVM
+	ImpactFlows, ImpactScreens, ImpactPhases, ImpactErrors                []string
+	Severity                                                              string
 }
 
 func (s *Server) agentVM(c *pageCtx, name, prompt, branch string) *AgentVM {
@@ -1080,14 +768,20 @@ func (s *Server) agentVM(c *pageCtx, name, prompt, branch string) *AgentVM {
 		return nil
 	}
 	ct := ag.Contract()
-	reason := map[string]string{"intents-bpmn": "Client wants longer posts + one photo (call 12 Dec)", "wireframe": "Regenerate stale screens after CR-0001",
-		"discovery-plan": "Event sign-ups proposal (REQ-010)"}[name]
 	q := url.Values{"tab": {c.tab}}
 	if branch != "" {
 		q.Set("branch", branch)
 	}
-	vm := &AgentVM{Name: name, Title: ct.Title, Role: ct.Role, Stage: ct.Stage, Prompt: prompt, Reason: reason, Must: ct.Must, MustNot: ct.MustNot,
+	vm := &AgentVM{Name: name, Title: ct.Title, Role: ct.Role, Stage: ct.Stage, Prompt: prompt, Reason: agentReason[name], Must: ct.Must, MustNot: ct.MustNot,
 		Permissions: ct.Permissions, RunURL: "/p/" + seed.Slug + "/agent/" + name + "?" + q.Encode(), Branch: branch}
+	bid := ""
+	if b := c.head.Snapshot.BranchByKey(branch); b != nil {
+		bid = b.ID
+	}
+	vm.CanPropose = policy.Has(c.p, s.app.Perms(), policy.Propose, ct.Stage, domain.Target{Stage: ct.Stage, BranchID: bid, ProjectLevel: bid == ""}, c.head.Snapshot)
+	if !vm.CanPropose {
+		vm.WhyNot = "Your role cannot propose on " + ct.Stage + "; the agent would run with your permissions"
+	}
 	vm.Draft = s.draftVM(c.p, s.app.OpenDraft(c.user.ID))
 	return vm
 }
@@ -1096,32 +790,173 @@ func (s *Server) draftVM(p policy.Principal, d *domain.Draft) *DraftVM {
 	if d == nil || d.Status != domain.DraftOpen {
 		return nil
 	}
+	head := s.app.Head()
 	decs := s.app.DraftDecisions(p, d)
 	comb := policy.Combine(decs)
-	vm := &DraftVM{ID: d.ID, Rationale: d.Rationale, Ambiguities: d.Ambiguities, Source: d.Source, Rows: diffRows(s.app.Head().Snapshot, d.Ops, decs),
-		CommitURL: "/p/" + seed.Slug + "/drafts/" + d.ID + "/commit", DiscardURL: "/p/" + seed.Slug + "/drafts/" + d.ID + "/discard"}
+	vm := &DraftVM{ID: d.ID, Rationale: d.Rationale, Ambiguities: d.Ambiguities, Source: d.Source, Rows: diffRows(head.Snapshot, d.Ops, decs),
+		CommitURL: "/p/" + seed.Slug + "/drafts/" + d.ID + "/commit", DiscardURL: "/p/" + seed.Slug + "/drafts/" + d.ID + "/discard",
+		Action: commitAction(decs, head.Number)}
 	switch comb.Effect {
 	case policy.Allow:
-		vm.Combined, vm.CombinedClass = "Commit will create a new version", "chip-ok"
+		vm.Combined, vm.CombinedClass = "Commit creates a new version", "pill-ok"
 		if comb.LockOverride {
-			vm.Combined = "Commit will override a lock (recorded)"
+			vm.Combined = "Commit overrides a lock (recorded)"
 		}
 	case policy.RequireApproval:
-		vm.Combined, vm.CombinedClass = "Commit will create a change request ("+comb.Reasons[0].Code+")", "chip-amber"
+		vm.Combined, vm.CombinedClass = "Commit creates a change request ("+comb.Reasons[0].Code+")", "pill-amber"
 	default:
-		vm.Combined, vm.CombinedClass = "Commit will be refused", "chip-deny"
+		vm.Combined, vm.CombinedClass = "Commit will be refused", "pill-deny"
+	}
+	if rep, _, err := domain.Impact(head.Snapshot, domain.ChangeSet{BaseVersionID: head.ID, Ops: d.Ops}); err == nil {
+		vm.ImpactFlows, vm.ImpactScreens, vm.ImpactPhases, vm.ImpactErrors = impactLines(rep)
+		vm.Severity = rep.Severity
 	}
 	return vm
 }
 
-// agentOutcomeVM is used for the immediate (non-draft) result of an agent run.
+// AgentResultVM is the AI overlay while and after an agent runs.
 type AgentResultVM struct {
 	Agent       string
 	User        string
+	Title       string
+	Anchor      string
 	Lines       []string
 	Denied      bool
 	Message     string
 	Ambiguities []string
 	Draft       *DraftVM
 	Review      *agents.ExportReview
+}
+
+// ---------------------------------------------------------------- command palette
+
+type CmdVM struct {
+	Label, Hint, Icon string
+	Kind              string // link | post | js
+	Href, URL, JS     string
+	Confirm           string
+	Disabled          bool
+	Why               string
+	Keywords          string
+}
+
+type CmdGroupVM struct {
+	Title string
+	Cmds  []CmdVM
+}
+
+// paletteVM lists what the principal can run here; commands they cannot run
+// are listed disabled with the reason. Commands only call existing endpoints.
+func (s *Server) paletteVM(c *pageCtx, pg *Page) []CmdGroupVM {
+	sn := c.head.Snapshot
+	perms := s.app.Perms()
+	var groups []CmdGroupVM
+
+	nav := CmdGroupVM{Title: "Go to"}
+	for _, st := range pg.Steps {
+		nav.Cmds = append(nav.Cmds, CmdVM{Label: "Go to " + st.Label, Icon: st.Icon, Kind: "link", Href: st.Href, Keywords: st.Key})
+	}
+	nav.Cmds = append(nav.Cmds, CmdVM{Label: "Go to History", Icon: "history", Kind: "link", Href: pg.HistoryStep.Href, Keywords: "versions audit"})
+	groups = append(groups, nav)
+
+	sel := CmdGroupVM{Title: "Select"}
+	for _, b := range sn.SortedBranches() {
+		sel.Cmds = append(sel.Cmds, CmdVM{Label: "Branch " + b.Name, Hint: b.Key, Icon: "git-branch", Kind: "link",
+			Href: s.hrefFor("plan", url.Values{}, map[string]string{"focus": b.Key}), Keywords: b.Key})
+	}
+	for _, id := range sn.IDs(domain.TypeIntent) {
+		it := sn.Intents[id]
+		sel.Cmds = append(sel.Cmds, CmdVM{Label: "Intent " + it.Name, Hint: it.Key, Icon: "workflow", Kind: "link",
+			Href: s.hrefFor("intents", url.Values{}, map[string]string{"branch": sn.Branches[it.BranchID].Key, "focus": it.Key}), Keywords: it.Key})
+	}
+	for _, id := range sn.IDs(domain.TypeWireframe) {
+		for _, sc := range sn.Wireframes[id].Screens {
+			sel.Cmds = append(sel.Cmds, CmdVM{Label: "Screen " + sc.Name, Hint: sc.Key, Icon: "smartphone", Kind: "link",
+				Href: s.hrefFor("wireframe", url.Values{}, map[string]string{"focus": sc.Name}), Keywords: sc.Key})
+		}
+	}
+	groups = append(groups, sel)
+
+	ai := CmdGroupVM{Title: "AI"}
+	ai.Cmds = append(ai.Cmds,
+		CmdVM{Label: "Ask AI to refine the selection", Icon: "sparkles", Kind: "js", JS: "refine", Hint: "Select something on the canvas first", Keywords: "agent refine"},
+		CmdVM{Label: "Flag an ambiguity on the selection", Icon: "flag", Kind: "js", JS: "flag", Keywords: "question"},
+		CmdVM{Label: "Trace the selection to v0", Icon: "quote", Kind: "js", JS: "trace", Keywords: "requirement brief"})
+	for _, a := range []struct{ name, label, stage, branch, view string }{
+		{"discovery-plan", "Propose event sign-ups plan", policy.StagePlan, "", "plan"},
+		{"intents-bpmn", "Ask for longer posts and a photo", policy.StageIntents, "social.posts", "intents"},
+		{"wireframe", "Regenerate stale screens", policy.StageWireframe, "social.posts", "wireframe"},
+	} {
+		bid := ""
+		if b := sn.BranchByKey(a.branch); b != nil {
+			bid = b.ID
+		}
+		cmd := CmdVM{Label: a.label, Hint: a.name + " agent", Icon: "bot", Kind: "post", Keywords: a.name}
+		q := url.Values{"tab": {c.tab}}
+		if a.branch != "" {
+			q.Set("branch", a.branch)
+		}
+		cmd.URL = "/p/" + seed.Slug + "/agent/" + a.name + "?" + q.Encode()
+		if c.view != a.view {
+			cmd.Kind, cmd.Href, cmd.Hint = "link", s.hrefFor(a.view, url.Values{}, nil), "Opens "+viewTitles[a.view]+" first"
+		}
+		if !policy.Has(c.p, perms, policy.Propose, a.stage, domain.Target{Stage: a.stage, BranchID: bid, ProjectLevel: bid == ""}, sn) {
+			cmd.Disabled, cmd.Why = true, "Needs propose on "+a.stage
+		}
+		ai.Cmds = append(ai.Cmds, cmd)
+	}
+	groups = append(groups, ai)
+
+	act := CmdGroupVM{Title: "Actions"}
+	for _, cr := range s.app.ChangeRequests() {
+		if cr.Status != domain.CRProposed {
+			continue
+		}
+		cmd := CmdVM{Label: "Approve " + cr.ID, Hint: noGlyph(cr.Reason), Icon: "circle-check", Kind: "post", Keywords: "approve cr",
+			URL: "/p/" + seed.Slug + "/crs/" + cr.ID + "/decide?" + url.Values{"d": {"approve"}, "base": {strconv.Itoa(cr.BaseNumber)}}.Encode()}
+		if d := s.app.CanDecideCR(c.p, cr); d.Effect != policy.Allow {
+			cmd.Disabled, cmd.Why = true, humanReason(d.Reasons)
+		}
+		act.Cmds = append(act.Cmds, cmd)
+	}
+	exp := s.app.Decide(c.p, domain.Op{Kind: domain.OpExport, EntityType: domain.TypeProject, EntityID: s.app.Project().ID})
+	run := CmdVM{Label: "Run export", Icon: "package", Kind: "post", URL: "/p/" + seed.Slug + "/export/run", Keywords: "package"}
+	if exp.Effect != policy.Allow {
+		run.Disabled, run.Why = true, humanReason(exp.Reasons)
+	} else if pkg := s.app.PreviewExport(); !pkg.Checks.Passed {
+		var fails []string
+		for _, r := range pkg.Checks.Results {
+			if r.Status == "fail" {
+				fails = append(fails, r.Code)
+			}
+		}
+		run.Disabled, run.Why = true, "Blocking checks fail: "+strings.Join(fails, ", ")
+	}
+	act.Cmds = append(act.Cmds, run)
+	dl := CmdVM{Label: "Download package JSON", Icon: "download", Kind: "link", Href: "/p/" + seed.Slug + "/export/package.json", Keywords: "export"}
+	if !policy.Has(c.p, perms, policy.Read, policy.StageExport, domain.Target{Stage: policy.StageExport, ProjectLevel: true}, sn) {
+		dl.Disabled, dl.Why = true, "Your role cannot read exports"
+	} else if s.app.LastExport() == nil {
+		dl.Disabled, dl.Why = true, "Run the export for HEAD first"
+	}
+	act.Cmds = append(act.Cmds, dl)
+	simLabel, simURL := "Turn on the simulated teammate", "/p/"+seed.Slug+"/sim?on=1"
+	if pg.SimOn {
+		simLabel, simURL = "Turn off the simulated teammate", "/p/"+seed.Slug+"/sim?on=0"
+	}
+	act.Cmds = append(act.Cmds, CmdVM{Label: simLabel, Hint: "Radu (sim) moves a cursor; display only", Icon: "mouse-pointer-2", Kind: "post", URL: simURL, Keywords: "bot sim teammate"})
+	act.Cmds = append(act.Cmds, CmdVM{Label: "Reset demo", Hint: "Restores v3 for everyone", Icon: "rotate-ccw", Kind: "post", URL: "/p/" + seed.Slug + "/reset",
+		Confirm: "Reset the demo to the seed state (v3) for everyone?", Keywords: "seed"})
+	groups = append(groups, act)
+
+	vg := CmdGroupVM{Title: "Versions"}
+	for _, v := range pg.Versions {
+		label := fmt.Sprintf("Open v%d", v.Number)
+		if v.IsHead {
+			label += " (HEAD)"
+		}
+		vg.Cmds = append(vg.Cmds, CmdVM{Label: label, Hint: v.Author + ": " + noGlyph(v.Reason), Icon: "history", Kind: "link", Href: v.Href, Keywords: "version"})
+	}
+	groups = append(groups, vg)
+	return groups
 }

@@ -107,9 +107,13 @@ type Requirement struct {
 	CreatedBy  string  `json:"created_by,omitempty"`
 }
 
+// Ambiguity is an open question recorded instead of an invented answer.
+// Agents and people flag them on branches, intents, flows and wireframes.
 type Ambiguity struct {
 	Text       string `json:"text"`
 	Assumption string `json:"assumption,omitempty"`
+	Target     string `json:"target,omitempty"`    // part of the entity, e.g. "screen Compose post"
+	RaisedBy   string `json:"raised_by,omitempty"` // user id
 }
 
 type Branch struct {
@@ -181,6 +185,7 @@ type Intent struct {
 	Internal          bool              `json:"internal,omitempty"`
 	Status            Status            `json:"status"`
 	Trace             TraceLink         `json:"trace"`
+	Ambiguities       []Ambiguity       `json:"ambiguities,omitempty"`
 }
 
 // Field returns the named field from input or output.
@@ -243,6 +248,8 @@ type BpmnFlow struct {
 	Lanes    []Lane    `json:"lanes,omitempty"`
 	Nodes    []Node    `json:"nodes,omitempty"`
 	Edges    []Edge    `json:"edges,omitempty"`
+
+	Ambiguities []Ambiguity `json:"ambiguities,omitempty"`
 }
 
 func (f *BpmnFlow) Node(id string) (Node, bool) {
@@ -310,6 +317,8 @@ type Wireframe struct {
 	Trace    TraceLink `json:"trace"`
 	Screens  []Screen  `json:"screens,omitempty"`
 	Journeys []Journey `json:"journeys,omitempty"`
+
+	Ambiguities []Ambiguity `json:"ambiguities,omitempty"`
 }
 
 func (w *Wireframe) Screen(id string) (Screen, bool) {

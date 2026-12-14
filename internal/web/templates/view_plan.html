@@ -1,0 +1,37 @@
+{{/* ------------------------------------------------------------ plan */}}
+{{define "plan"}}{{with .Plan}}
+<div class="plan">
+  <div class="epics">
+    {{range .Epics}}<div class="epic {{if .T.Selected}}is-sel{{end}}" {{.T.Attrs}} tabindex="0" role="button" aria-label="Branch {{.Name}}">
+      <span class="epic-name">{{template "i" "git-branch"}}<b>{{.Name}}</b><code>{{.Key}}</code></span>
+      {{template "pill" .Status}}
+      {{if .Locked}}<span class="meta" title="{{.LockReason}}">{{template "i" "lock"}}Plan locked</span>{{end}}
+      {{if .Children}}<span class="meta">{{.Children}} sub-{{plural .Children "branch" "branches"}}</span>{{end}}
+      {{if .Amb}}<span class="meta amb-count" title="Open questions in this branch">{{template "i" "circle-help"}}{{.Amb}}</span>{{end}}
+      {{range .Viewers}}<span class="avatar xs ring-c" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}">{{.Initials}}</span>{{end}}
+      {{if .CanValidate}}<button class="btn btn-sm" type="button" data-on:click__stop="@post('{{vurl "branch" .ID}}')">{{template "i" "shield-check"}}Validate plan and lock</button>{{end}}
+    </div>{{end}}
+  </div>
+  <div class="board">
+    {{range .Cols}}<section class="col col-{{.Key}}">
+      <header class="col-head"><h2>{{.Title}}</h2><span class="count">{{len .Cards}}</span><p>{{.Hint}}</p></header>
+      <div class="col-cards">
+      {{range .Cards}}<article class="card plan-card {{if .T.Selected}}is-sel{{end}} {{if eq .Status "proposed"}}is-proposed{{end}}" {{.T.Attrs}} tabindex="0" role="button" aria-label="Branch {{.Name}}">
+        <header><span class="crumb">{{if .Parent}}{{.Parent}}{{else}}Top level{{end}}</span>{{if .Locked}}<span class="lock-ic" title="{{.LockReason}}">{{template "i" "lock"}}</span>{{end}}</header>
+        <h3>{{.Name}}</h3>
+        <div class="card-pills">{{template "pill" .Status}}{{if .Phase}}<span class="phase-name">{{.Phase}}</span>{{if ne .PhaseStatus .Status}}{{template "pill" .PhaseStatus}}{{end}}{{end}}{{if .Assumption}}<span class="pill pill-amber">assumption</span>{{end}}</div>
+        {{if .Goal}}<p class="goal">{{.Goal}}</p>{{end}}
+        {{if .Intents}}<div class="ichips">{{range .Intents}}<span class="ichip" title="{{.Name}}"><i class="sdot {{statusClass .Status}}"></i>{{.Key}}</span>{{end}}</div>
+        {{else if .Candidates}}<div class="cands">{{range .Candidates}}<span>{{.}}</span>{{end}}</div>{{end}}
+        <footer>{{range .Reqs}}<span class="tag">{{.}}</span>{{end}}<span class="spacer"></span>{{if .Amb}}<span class="amb-count" title="Open questions">{{template "i" "circle-help"}}{{.Amb}}</span>{{end}}{{range .Viewers}}<span class="avatar xs ring-c" style="{{bg .Color}}" title="{{.Name}}: {{.Where}}">{{.Initials}}</span>{{end}}</footer>
+      </article>{{else}}<p class="empty">Nothing here yet.</p>{{end}}
+      </div>
+    </section>{{end}}
+    <aside class="col col-questions">
+      <header class="col-head"><h2>Open questions</h2><span class="count">{{len .Ambiguities}}</span><p>Flagged instead of invented</p></header>
+      <ul class="amb-list">{{range .Ambiguities}}<li><code>{{.Branch}}</code>{{if .Target}}<span class="amb-target">{{.Target}}</span>{{end}}<p>{{.Text}}</p>{{if .Assumption}}<p class="muted">Assumption: {{.Assumption}}</p>{{end}}{{if .By}}<p class="muted">Flagged by {{.By}}</p>{{end}}</li>{{else}}<li class="empty">No open questions.</li>{{end}}</ul>
+    </aside>
+  </div>
+</div>
+{{end}}{{end}}
+

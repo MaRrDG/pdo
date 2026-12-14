@@ -35,6 +35,10 @@ func TestSimStartStopNoLeak(t *testing.T) {
 	h := NewCursorHub()
 	s := NewSim(h, simScript("plan"))
 	s.Step = 2 * time.Millisecond
+	if s.Enabled() {
+		t.Fatal("sim must be off by default")
+	}
+	s.SetEnabled(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
@@ -75,6 +79,7 @@ func TestSimFollowsActiveViewAndHidesWhenNobodyIsHere(t *testing.T) {
 		Anchors:    func(v string) []string { return []string{"anchor-" + v} },
 	})
 	s.Step = 2 * time.Millisecond
+	s.SetEnabled(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go s.Run(ctx)

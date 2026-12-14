@@ -36,7 +36,7 @@ type Sim struct {
 
 func NewSim(hub *CursorHub, script SimScript) *Sim {
 	s := &Sim{hub: hub, script: script, Step: 110 * time.Millisecond, rnd: rand.New(rand.NewSource(time.Now().UnixNano()))}
-	s.enabled.Store(true)
+	// Off by default: no bot cursor or chat until toggled on manually.
 	return s
 }
 
